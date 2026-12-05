@@ -46,7 +46,8 @@ var CATALOG = [
 var SHEETS = {
   Prices:   ['storeKey','itemId','price','amount','source','updated','note'],
   Stores:   ['storeKey','chain','name','lat','lon','krogerLocationId','lastRequested','lastRefreshed'],
-  Receipts: ['received','storeKey','storeName','chain','zip','photo','status'],
+  Receipts: ['received','storeKey','storeName','chain','zip','photo','status','type','contributor','hash','pricesAdded','points'],
+  Contributors: ['id','nickname','email','joined'],
   Requests: ['received','item','zip'],
   Catalog:  ['itemId','name','unit','amountOnList','krogerSearch','mustContain']
 };
@@ -82,6 +83,8 @@ function json_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)
 
 function doGet(e) {
   var p = (e && e.parameter) || {};
+  if (p.action === 'me') return json_(me_(String(p.id || '')));
+  if (p.action === 'leaders') return json_({ ok: true, leaders: leaders_() });
   if (p.action !== 'prices') return json_({ ok: true, service: 'GrocerySmart' });
   var stores = [];
   try { stores = JSON.parse(p.stores || '[]').slice(0, 5); } catch (err) { return json_({ ok: false, error: 'bad stores' }); }
@@ -107,18 +110,74 @@ function doPost(e) {
     ss.getSheetByName('Requests').appendRow([new Date(), String(body.name || '').slice(0, 80), String(body.zip || '').slice(0, 5)]);
     return json_({ ok: true });
   }
+  if (body.action === 'profile') {
+    var id = cleanId_(body.id); if (!id) return json_({ ok: false });
+    setProfile_(id, String(body.nickname || '').replace(/[^\w .'-]/g, '').slice(0, 24), String(body.email || '').slice(0, 120));
+    return json_({ ok: true });
+  }
   if (body.action === 'receipt') {
+    ensureColumns_();
     var m = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(String(body.image || ''));
     if (!m || m[2].length > 8e6) return json_({ ok: false, error: 'photo' });
-    var st = body.store || {};
-    var folder = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('RECEIPT_FOLDER'));
-    var stamp = Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd HHmmss');
-    var file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(m[2]), 'image/' + m[1], stamp + ' ' + String(st.n || 'store').slice(0, 40) + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1])));
-    ss.getSheetByName('Receipts').appendRow([new Date(), String(st.k || 'other'), String(st.n || ''), String(st.c || ''), String(body.zip || '').slice(0, 5), file.getUrl(), 'new']);
-    if (st.k && st.k !== 'other') trackStores_([{ k: st.k, c: st.c, n: st.n, lat: st.lat, lon: st.lon }]);
+    var who = cleanId_(body.id), hash = String(body.hash || '').slice(0, 64), kind = body.type === 'flyer' ? 'flyer' : 'receipt';
+    var lock = LockService.getScriptLock(); lock.waitLock(15000);
+    try {
+      var rec = rows_('Receipts'), today = new Date(new Date().toDateString()), mine = 0;
+      for (var i = 0; i < rec.length; i++) {
+        if (hash && String(rec[i][9]) === hash) return json_({ ok: false, error: 'duplicate' });
+        if (who && String(rec[i][8]) === who && new Date(rec[i][0]) >= today) mine++;
+      }
+      if (mine >= 10) return json_({ ok: false, error: 'limit' });
+      var st = body.store || {};
+      var folder = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('RECEIPT_FOLDER'));
+      var stamp = Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd HHmmss');
+      var file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(m[2]), 'image/' + m[1], stamp + ' ' + kind + ' ' + String(st.n || 'store').slice(0, 40) + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1])));
+      ss.getSheetByName('Receipts').appendRow([new Date(), String(st.k || 'other'), String(st.n || ''), String(st.c || ''), String(body.zip || '').slice(0, 5), file.getUrl(), 'new', kind, who, hash, '', '']);
+      if (st.k && st.k !== 'other') trackStores_([{ k: st.k, c: st.c, n: st.n, lat: st.lat, lon: st.lon }]);
+    } finally { lock.releaseLock(); }
     return json_({ ok: true });
   }
   return json_({ ok: false });
+}
+
+// ---------- saver points ----------
+// Points are awarded when a photo's prices are added (Receipts: status "added", pricesAdded, points).
+// Receipt: 10 + 1 per price added. Flyer: 25 + 1 per price. +20 if it gave a store its first prices.
+function cleanId_(id) { id = String(id || ''); return /^[a-z0-9-]{8,40}$/i.test(id) ? id : ''; }
+
+function ensureColumns_() {
+  var sh = ss_().getSheetByName('Receipts');
+  var want = SHEETS.Receipts;
+  if (sh.getLastColumn() < want.length) sh.getRange(1, 1, 1, want.length).setValues([want]);
+  if (!ss_().getSheetByName('Contributors')) { var c = ss_().insertSheet('Contributors'); c.appendRow(SHEETS.Contributors); c.setFrozenRows(1); }
+}
+
+function setProfile_(id, nick, email) {
+  ensureColumns_();
+  var sh = ss_().getSheetByName('Contributors'), data = rows_('Contributors');
+  for (var i = 0; i < data.length; i++) {
+    if (String(data[i][0]) === id) { sh.getRange(i + 2, 2, 1, 2).setValues([[nick, email]]); return; }
+  }
+  sh.appendRow([id, nick, email, new Date()]);
+}
+
+function me_(id) {
+  id = cleanId_(id); if (!id) return { ok: false };
+  var points = 0, pending = 0, added = 0, flyers = 0, pioneer = 0, prices = 0, nick = '';
+  rows_('Receipts').forEach(function (r) {
+    if (String(r[8]) !== id) return;
+    if (r[6] === 'new') pending++;
+    if (r[6] === 'added') { added++; points += +r[11] || 0; prices += +r[10] || 0; if (r[7] === 'flyer') flyers++; if (+r[11] >= 30 + (+r[10] || 0)) pioneer++; }
+  });
+  rows_('Contributors').forEach(function (r) { if (String(r[0]) === id) nick = String(r[1] || ''); });
+  return { ok: true, points: points, pending: pending, photos: added, flyers: flyers, pioneer: pioneer, prices: prices, nickname: nick };
+}
+
+function leaders_() {
+  var nick = {}, pts = {};
+  rows_('Contributors').forEach(function (r) { if (r[1]) nick[String(r[0])] = String(r[1]); });
+  rows_('Receipts').forEach(function (r) { if (r[6] === 'added' && nick[String(r[8])]) pts[String(r[8])] = (pts[String(r[8])] || 0) + (+r[11] || 0); });
+  return Object.keys(pts).map(function (k) { return { n: nick[k], p: pts[k] }; }).sort(function (a, b) { return b.p - a.p; }).slice(0, 10);
 }
 
 // ---------- stores ----------

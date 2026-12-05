@@ -94,6 +94,21 @@ dialog select{width:100%;font-size:16px;padding:10px 12px;border:1.5px solid var
 .drop img{max-width:100%;max-height:220px;border-radius:10px}
 .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .acts .alt{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+#pointsCard .pts{display:flex;align-items:baseline;gap:10px;margin:4px 0 10px}
+#pointsCard .pts b{font-size:40px;font-weight:800;line-height:1;color:var(--amber)}
+#pointsCard .pts span{font-size:14px;color:var(--soft)}
+.badges{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.badge{font-size:13px;padding:4px 10px;border-radius:999px;border:1.5px solid var(--line);color:var(--soft)}
+.badge.on{border-color:var(--green);color:var(--green);font-weight:600;background:color-mix(in srgb,var(--green) 10%,transparent)}
+.nick .add{margin:6px 0}
+.nick input[type=email]{width:100%;font-size:16px;padding:11px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg)}
+.lb{font-size:16px;margin:16px 0 6px}
+.leaders{margin:0;padding-left:22px;font-size:15px}
+.leaders li{padding:2px 0}
+.leaders b{float:right;font-variant-numeric:tabular-nums}
+.kind{display:flex;gap:8px;margin:12px 0 0}
+.kind button{flex:1;min-height:44px;border-radius:12px;border:1.5px solid var(--line);background:transparent;font-weight:600}
+.kind button[aria-pressed=true]{border-color:var(--amber);background:var(--tag)}
 footer{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px) 110px;font-size:13px;color:var(--soft)}
 footer a{color:inherit}
 @media (max-width:520px){.row{grid-template-columns:minmax(0,1fr)}.tag{text-align:left}.bar{grid-template-columns:6em minmax(0,1fr) auto}}
@@ -143,6 +158,19 @@ footer a{color:inherit}
       <p class="sub">Pick up to 3. <span id="pickCount"></span></p>
       <div id="stores" class="stores"></div>
     </section>
+    <section class="card" id="pointsCard">
+      <h2>Your saver points</h2>
+      <p class="sub">Earn points for every receipt or flyer photo that adds prices. Flyers earn the most.</p>
+      <div class="pts"><b id="myPts">0</b><span id="myPending"></span></div>
+      <div id="badges" class="badges"></div>
+      <form id="nickForm" class="nick">
+        <label for="nick" class="sub" style="margin:0">Nickname for the Top Savers board (optional)</label>
+        <div class="add"><input id="nick" maxlength="24" placeholder="e.g. SuwaneeSaver" autocomplete="nickname"><button class="btn" type="submit">Save</button></div>
+        <input id="email" type="email" maxlength="120" placeholder="Email to keep your points on any phone (optional)" autocomplete="email" aria-label="Email (optional)">
+      </form>
+      <h3 class="lb">Top savers</h3>
+      <ol id="leaders" class="leaders"></ol>
+    </section>
     <section class="card">
       <h2>Shop this list</h2>
       <p class="sub">Send your list to Instacart for pickup or delivery from stores near you.</p>
@@ -158,11 +186,13 @@ footer a{color:inherit}
 
 <button id="snap" class="snap" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Snap a receipt</button>
 <dialog id="dlg" aria-labelledby="dlg-h">
-  <h2 id="dlg-h">Share prices from a receipt or flyer</h2>
-  <p class="sub" style="margin:0">Take one clear photo. You don't type anything: GrocerySmart reads it and adds the prices, usually within a day.</p>
+  <h2 id="dlg-h">Share prices, earn points</h2>
+  <p class="sub" style="margin:0">Take one clear photo. You don't type anything: GrocerySmart reads it and adds the prices, usually within a day. Points arrive once the prices are added.</p>
+  <div class="kind" role="group" aria-label="Photo type"><button type="button" id="kReceipt" aria-pressed="true">Receipt</button><button type="button" id="kFlyer" aria-pressed="false">Weekly flyer</button></div>
+  <p id="kindHint" class="fine" style="margin:6px 0 0">Receipt: 10 points + 1 per price added.</p>
   <label for="rStore" class="sub" style="display:block;margin:12px 0 0">Which store is it from?</label>
   <select id="rStore"></select>
-  <label class="drop" for="photo"><span id="dropText"><b>Tap to take or choose a photo</b><br><span class="sub">Receipt or weekly flyer</span></span><img id="thumb" alt="" hidden></label>
+  <label class="drop" for="photo"><span id="dropText"><b>Tap to take or choose a photo</b><br><span class="sub">Make sure prices are readable</span></span><img id="thumb" alt="" hidden></label>
   <input id="photo" type="file" accept="image/*" capture="environment" hidden>
   <p id="dlgMsg" class="fine" style="margin:0 0 12px"></p>
   <div class="acts"><button class="btn alt" type="button" id="close">Close</button><button class="btn" type="button" id="send" disabled>Send photo</button></div>
@@ -170,6 +200,6 @@ footer a{color:inherit}
 
 <script src="config.js?v=7"></script>
 <script src="catalog.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

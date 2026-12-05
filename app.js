@@ -31,6 +31,9 @@ var state = { zip: '', here: null, nearby: [], stores: [], list: [{id:'milk',q:1
 var prices = {}; // storeKey -> itemId -> {p, a, src, t}
 try { var s = JSON.parse(localStorage.getItem('gs-v2') || 'null'); if (s && Array.isArray(s.list)) { state = Object.assign(state, s); } } catch (e) {}
 function save() { try { localStorage.setItem('gs-v2', JSON.stringify(state)); } catch (e) {} }
+var myId = '';
+try { myId = localStorage.getItem('gs-id') || ''; if (!myId) { myId = (crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now() + Math.random().toString(36).slice(2)).replace(/[^a-z0-9-]/gi, ''); localStorage.setItem('gs-id', myId); } } catch (e) { myId = 'id' + Date.now(); }
+var photoKind = 'receipt';
 
 function miles(a, b, c, d) {
   var R = 3958.8, r = Math.PI / 180, x = (c - a) * r, y = (d - b) * r;
@@ -163,7 +166,7 @@ function render() {
     var of = byId[l.id] ? offers(it) : [], best = of[0];
     var tag = best
       ? '<div class="tag"><span class="st">' + esc(best.s.name) + '</span><span class="pr">' + money(best.unit * it.std * l.q) + '</span><br><span class="un">' + unitTxt(best.unit, it.unit) + ' · ' + esc(ago(best.t)) + '</span></div>'
-      : '<div class="tag none"><span class="un">' + (!hasStores ? 'Pick your stores to see prices.' : byId[l.id] ? 'No price at your stores yet. Snap a receipt to add it.' : 'Not in GrocerySmart yet. We’ve noted the request.') + '</span></div>';
+      : '<div class="tag none"><span class="un">' + (!hasStores ? 'Pick your stores to see prices.' : byId[l.id] ? 'No price at your stores yet. Snap a receipt or this week\u2019s flyer to add it and earn points.' : 'Not in GrocerySmart yet. We’ve noted the request.') + '</span></div>';
     var missing = best ? state.stores.filter(function (s) { return !of.some(function (o) { return o.s.k === s.k; }); }) : [];
     var oth = of.slice(1).map(function (o) { return '<span>' + esc(o.s.name) + ' <b>' + unitTxt(o.unit, it.unit) + '</b></span>'; })
       .concat(missing.map(function (s) { return '<span>' + esc(s.name) + ' no price yet</span>'; })).join('');
@@ -177,7 +180,7 @@ function render() {
   state.stores.forEach(function (s) { if (!list.some(function (n) { return n.k === s.k; })) list.unshift(s); });
   $('stores').innerHTML = list.length ? list.map(function (s) {
     var on = keys.indexOf(s.k) > -1, any = prices[s.k] && Object.keys(prices[s.k]).length;
-    var srcLine = on ? (any ? SRC[prices[s.k][Object.keys(prices[s.k])[0]].src] || 'Shopper receipts' : (s.chain === 'kroger' && CFG.api ? 'Kroger prices load within a day' : 'No prices yet: snap a receipt')) : (s.addr || '');
+    var srcLine = on ? (any ? SRC[prices[s.k][Object.keys(prices[s.k])[0]].src] || 'Shopper receipts' : (s.chain === 'kroger' && CFG.api ? 'Kroger prices load within a day' : 'No prices yet: snap a flyer for bonus points')) : (s.addr || '');
     return '<button class="store" type="button" data-store="' + esc(s.k) + '" aria-pressed="' + on + '"><span class="dot"></span><span><b>' + esc(s.name) + '</b><small>' + esc(srcLine) + '</small></span><span class="mi">' + (s.mi != null ? s.mi.toFixed(1) + ' mi' : '') + '</span></button>';
   }).join('') : '<p class="status">Enter your ZIP code at the top, or tap “Use my location”.</p>';
   $('pickCount').textContent = state.stores.length + ' of 3 picked.';
@@ -258,7 +261,7 @@ $('gps').addEventListener('click', function () {
 // ---- receipt photos ----
 var dlg = $('dlg'), photo = null;
 $('snap').addEventListener('click', function () {
-  photo = null; $('dlgMsg').textContent = ''; $('thumb').hidden = true; $('dropText').hidden = false; $('send').disabled = true;
+  photo = null; setKind('receipt'); $('dlgMsg').textContent = ''; $('thumb').hidden = true; $('dropText').hidden = false; $('send').disabled = true;
   if (!CFG.api && !DEMO) $('dlgMsg').textContent = 'Photo sharing opens soon.';
   try { dlg.showModal(); } catch (err) { dlg.setAttribute('open', ''); }
 });
@@ -275,20 +278,65 @@ $('photo').addEventListener('change', function (e) {
   };
   img.src = url;
 });
+function setKind(k) {
+  photoKind = k;
+  $('kReceipt').setAttribute('aria-pressed', k === 'receipt'); $('kFlyer').setAttribute('aria-pressed', k === 'flyer');
+  $('kindHint').textContent = k === 'flyer' ? 'Weekly flyer: 25 points + 1 per price added. One photo per page.' : 'Receipt: 10 points + 1 per price added.';
+}
+$('kReceipt').addEventListener('click', function () { setKind('receipt'); });
+$('kFlyer').addEventListener('click', function () { setKind('flyer'); });
+function sha(text) {
+  if (!(window.crypto && crypto.subtle)) return Promise.resolve('');
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(function (b) { return Array.prototype.map.call(new Uint8Array(b), function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }).catch(function () { return ''; });
+}
 $('send').addEventListener('click', function () {
   if (!photo || !CFG.api) return;
   var k = $('rStore').value, st = state.stores.filter(function (s) { return s.k === k; })[0] || { k: 'other', name: 'Another store', chain: 'other' };
-  $('send').disabled = true; $('dlgMsg').textContent = 'Sending…';
-  fetch(CFG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'receipt', store: { k: st.k, n: st.name, c: st.chain, lat: st.lat, lon: st.lon }, zip: state.zip, image: photo }) })
+  $('send').disabled = true; $('dlgMsg').textContent = 'Sending\u2026';
+  sha(photo).then(function (hash) {
+    return fetch(CFG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'receipt', type: photoKind, id: myId, hash: hash, store: { k: st.k, n: st.name, c: st.chain, lat: st.lat, lon: st.lon }, zip: state.zip, image: photo }) });
+  })
     .then(function (r) { return r.json(); })
-    .then(function (j) { $('dlgMsg').textContent = j && j.ok ? 'Thank you! Its prices should appear within about a day.' : 'That didn’t go through. Please try again.'; if (!(j && j.ok)) $('send').disabled = false; })
-    .catch(function () { $('dlgMsg').textContent = 'That didn’t go through. Check your connection and try again.'; $('send').disabled = false; });
+    .then(function (j) {
+      if (j && j.ok) { $('dlgMsg').textContent = 'Thank you! Your points arrive once its prices are added, usually within a day.'; loadMe(); return; }
+      var err = j && j.error;
+      $('dlgMsg').textContent = err === 'duplicate' ? 'This photo was already sent. Thank you!' : err === 'limit' ? 'You\u2019ve sent 10 photos today. Thank you! Come back tomorrow for more points.' : 'That didn\u2019t go through. Please try again.';
+      if (err !== 'duplicate' && err !== 'limit') $('send').disabled = false;
+    })
+    .catch(function () { $('dlgMsg').textContent = 'That didn\u2019t go through. Check your connection and try again.'; $('send').disabled = false; });
+});
+
+// ---- saver points ----
+var BADGES = [['First photo', function (m) { return m.photos >= 1; }], ['Flyer finder', function (m) { return m.flyers >= 1; }], ['Store pioneer', function (m) { return m.pioneer >= 1; }], ['Regular', function (m) { return m.photos >= 5; }], ['Super saver', function (m) { return m.photos >= 25; }], ['Price champ', function (m) { return m.prices >= 200; }]];
+function showMe(m) {
+  m = m || { points: 0, pending: 0, photos: 0, flyers: 0, pioneer: 0, prices: 0 };
+  $('myPts').textContent = String(m.points || 0);
+  $('myPending').textContent = m.pending ? m.pending + (m.pending === 1 ? ' photo' : ' photos') + ' waiting to be added' : (m.prices ? m.prices + ' prices added by you' : 'points');
+  $('badges').innerHTML = BADGES.map(function (b) { return '<span class="badge' + (b[1](m) ? ' on' : '') + '">' + esc(b[0]) + '</span>'; }).join('');
+  if (m.nickname && !$('nick').value) $('nick').value = m.nickname;
+}
+function loadMe() {
+  showMe(null);
+  if (!CFG.api) { $('leaders').innerHTML = '<li class="sub">Opens soon.</li>'; return; }
+  fetch(CFG.api + '?action=me&id=' + encodeURIComponent(myId)).then(function (r) { return r.json(); }).then(function (j) { if (j && j.ok) showMe(j); }).catch(function () {});
+  fetch(CFG.api + '?action=leaders').then(function (r) { return r.json(); }).then(function (j) {
+    var l = (j && j.leaders) || [];
+    $('leaders').innerHTML = l.length ? l.map(function (x) { return '<li>' + esc(x.n) + ' <b>' + (+x.p || 0) + '</b></li>'; }).join('') : '<li class="sub" style="list-style:none;margin-left:-22px">Be the first on the board: snap a flyer.</li>';
+  }).catch(function () {});
+}
+$('nickForm').addEventListener('submit', function (e) {
+  e.preventDefault(); if (!CFG.api) return;
+  var btn = e.target.querySelector('button'); btn.textContent = 'Saving\u2026';
+  fetch(CFG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'profile', id: myId, nickname: $('nick').value.trim(), email: $('email').value.trim() }) })
+    .then(function () { btn.textContent = 'Saved'; setTimeout(function () { btn.textContent = 'Save'; }, 2000); loadMe(); })
+    .catch(function () { btn.textContent = 'Save'; });
 });
 
 // ---- start ----
 if (state.zip) $('zip').value = state.zip;
 if (DEMO && !state.here) { state.zip = '30024'; $('zip').value = '30024'; }
 render();
+loadMe();
 if (state.stores.length) loadPrices(); // show saved stores' prices right away
 if (state.here) findStores(); else if (state.zip) findByZip(state.zip);
 else setNote('Enter your ZIP code to find grocery stores near you.' + (DEMO ? ' Preview mode: prices are samples, not real.' : ''));
