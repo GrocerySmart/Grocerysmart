@@ -460,12 +460,15 @@ function buildStoreSnapshot_(s, w, n, e) {
     'nwr["shop"="department_store"]["brand"~"Walmart|Target"]' + b +
     'nwr["brand"~"^(Kroger|Publix|Aldi|ALDI|Walmart|Costco|Harris Teeter|Food Lion|Sprouts Farmers Market|Lidl|Whole Foods Market|Trader Joe\'s|H Mart|Ingles|Sam\'s Club|BJ\'s Wholesale Club)$"]["amenity"!~"."]' + b +
     ');out center tags;';
-  var urls = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  var urls = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass-api.de/api/interpreter'];
   var j = null;
-  for (var attempt = 0; attempt < 6 && !j; attempt++) {
-    var res = UrlFetchApp.fetch(urls[attempt % urls.length], { method: 'post', payload: { data: q }, muteHttpExceptions: true });
-    var txt = res.getContentText();
-    if (res.getResponseCode() === 200 && txt.charAt(0) === '{') { try { j = JSON.parse(txt); } catch (err) { j = null; } }
+  for (var attempt = 0; attempt < 9 && !j; attempt++) {
+    try {
+      var res = UrlFetchApp.fetch(urls[attempt % urls.length], { method: 'post', payload: { data: q }, muteHttpExceptions: true });
+      var txt = res.getContentText();
+      if (res.getResponseCode() === 200 && txt.charAt(0) === '{') j = JSON.parse(txt);
+      else Logger.log(urls[attempt % urls.length] + ' ' + res.getResponseCode() + ' ' + txt.slice(0, 120));
+    } catch (err) { Logger.log(urls[attempt % urls.length] + ' ' + err.message); j = null; }
     if (!j) Utilities.sleep(8000);
   }
   if (!j) throw new Error('Map servers busy, try again later');
