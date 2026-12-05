@@ -86,7 +86,7 @@ function doGet(e) {
   var stores = [];
   try { stores = JSON.parse(p.stores || '[]').slice(0, 5); } catch (err) { return json_({ ok: false, error: 'bad stores' }); }
   var lock = LockService.getScriptLock(); lock.waitLock(10000);
-  try { trackStores_(stores); } finally { lock.releaseLock(); }
+  try { trackStores_(stores); fillNewKroger_(stores); } finally { lock.releaseLock(); }
   var want = {}; stores.forEach(function (s) { want[String(s.k)] = 1; });
   var out = {};
   rows_('Prices').forEach(function (r) {
@@ -189,40 +189,58 @@ function refreshKroger() {
   var stores = rows_('Stores').map(function (r, i) { return { row: i + 2, r: r }; })
     .filter(function (x) { return x.r[1] === 'kroger' && x.r[6] && new Date(x.r[6]).getTime() > monthAgo && !(x.r[7] && new Date(x.r[7]) >= today); })
     .sort(function (a, b) { return new Date(a.r[7] || 0) - new Date(b.r[7] || 0); });
-  var cat = CATALOG;
   for (var i = 0; i < stores.length; i++) {
     if (Date.now() - started > 4.5 * 60 * 1000) break; // finish the rest on the next run
-    var st = stores[i], loc = st.r[5] ? ('00000000' + st.r[5]).slice(-8) : ''; // sheet drops the leading zero
-    if (!loc) {
-      var lj = krogerGet_('locations?filter.latLong.near=' + st.r[3] + ',' + st.r[4] + '&filter.radiusInMiles=1&filter.limit=1', tok);
-      loc = lj && lj.data && lj.data[0] && lj.data[0].locationId;
-      if (!loc) { storeSh.getRange(st.row, 8).setValue(new Date()); continue; }
-      storeSh.getRange(st.row, 6).setValue("'" + loc);
-    }
-    var reqs = cat.map(function (c) {
-      return { url: 'https://api.kroger.com/v1/products?filter.term=' + encodeURIComponent(c[4]) + '&filter.locationId=' + loc + '&filter.limit=20',
-               headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' }, muteHttpExceptions: true };
-    });
-    var res = UrlFetchApp.fetchAll(reqs), now = new Date(), out = [];
-    res.forEach(function (r, ci) {
-      if (r.getResponseCode() !== 200) return;
-      var c = cat[ci], best = null;
-      (JSON.parse(r.getContentText()).data || []).forEach(function (prod) {
-        (prod.items || []).forEach(function (it) {
-          var pr = it.price || {}, price = pr.promo > 0 ? pr.promo : pr.regular;
-          var amt = amountIn_(it.size, c[2]);
-          if (!(price > 0 && amt > 0)) return;
-          if (amt < c[3] * 0.5 || amt > c[3] * 3) return; // compare similar sizes only
-          if (String(prod.description || '').toLowerCase().indexOf(c[5]) < 0) return; // must be the right product
-          if (!best || price / amt < best.price / best.amt) best = { price: price, amt: amt, desc: prod.description + ' ' + it.size };
-        });
-      });
-      if (best) out.push([st.r[0], c[0], best.price, best.amt, 'kroger', now, best.desc]);
-    });
-    if (out.length) priceSh.getRange(priceSh.getLastRow() + 1, 1, out.length, 7).setValues(out);
-    storeSh.getRange(st.row, 8).setValue(now);
+    refreshStore_(stores[i], tok, storeSh, priceSh);
   }
   pruneOld_();
+}
+
+// Fetches today's Kroger prices for one store row ({row, r}) and appends them to Prices.
+function refreshStore_(st, tok, storeSh, priceSh) {
+  var cat = CATALOG, loc = st.r[5] ? ('00000000' + st.r[5]).slice(-8) : ''; // sheet drops the leading zero
+  if (!loc) {
+    var lj = krogerGet_('locations?filter.latLong.near=' + st.r[3] + ',' + st.r[4] + '&filter.radiusInMiles=1&filter.limit=1', tok);
+    loc = lj && lj.data && lj.data[0] && lj.data[0].locationId;
+    if (!loc) { storeSh.getRange(st.row, 8).setValue(new Date()); return 0; }
+    storeSh.getRange(st.row, 6).setValue("'" + loc);
+  }
+  var reqs = cat.map(function (c) {
+    return { url: 'https://api.kroger.com/v1/products?filter.term=' + encodeURIComponent(c[4]) + '&filter.locationId=' + loc + '&filter.limit=20',
+             headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' }, muteHttpExceptions: true };
+  });
+  var res = UrlFetchApp.fetchAll(reqs), now = new Date(), out = [];
+  res.forEach(function (r, ci) {
+    if (r.getResponseCode() !== 200) return;
+    var c = cat[ci], best = null;
+    (JSON.parse(r.getContentText()).data || []).forEach(function (prod) {
+      (prod.items || []).forEach(function (it) {
+        var pr = it.price || {}, price = pr.promo > 0 ? pr.promo : pr.regular;
+        var amt = amountIn_(it.size, c[2]);
+        if (!(price > 0 && amt > 0)) return;
+        if (amt < c[3] * 0.5 || amt > c[3] * 3) return; // compare similar sizes only
+        if (String(prod.description || '').toLowerCase().indexOf(c[5]) < 0) return; // must be the right product
+        if (!best || price / amt < best.price / best.amt) best = { price: price, amt: amt, desc: prod.description + ' ' + it.size };
+      });
+    });
+    if (best) out.push([st.r[0], c[0], best.price, best.amt, 'kroger', now, best.desc]);
+  });
+  if (out.length) priceSh.getRange(priceSh.getLastRow() + 1, 1, out.length, 7).setValues(out);
+  storeSh.getRange(st.row, 8).setValue(now);
+  return out.length;
+}
+
+// Fetches prices right away for Kroger stores a shopper just picked that have none yet (at most 2 per visit).
+function fillNewKroger_(stores) {
+  var want = {}; stores.forEach(function (s) { if (s && s.c === 'kroger') want[String(s.k)] = 1; });
+  if (!Object.keys(want).length) return;
+  var today = new Date(new Date().toDateString());
+  var todo = rows_('Stores').map(function (r, i) { return { row: i + 2, r: r }; })
+    .filter(function (x) { return want[String(x.r[0])] && !(x.r[7] && new Date(x.r[7]) >= today); }).slice(0, 2);
+  if (!todo.length) return;
+  var tok; try { tok = krogerToken_(); } catch (e) { return; }
+  var ss = ss_(), storeSh = ss.getSheetByName('Stores'), priceSh = ss.getSheetByName('Prices');
+  todo.forEach(function (st) { refreshStore_(st, tok, storeSh, priceSh); });
 }
 
 // Keeps the Prices sheet small: drops Kroger rows older than 14 days.

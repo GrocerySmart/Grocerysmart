@@ -104,7 +104,8 @@ function findStores() {
       if (!state.stores.length) {
         var picked = [], chains = {};
         var pick = function (s) { if (picked.length < 3 && !chains[s.chain]) { chains[s.chain] = 1; picked.push(s); } };
-        state.nearby.forEach(function (s) { if (s.chain !== 'other') pick(s); }); // well-known chains first
+        state.nearby.forEach(function (s) { if (s.chain === 'kroger') pick(s); }); // live prices first
+        state.nearby.forEach(function (s) { if (s.chain !== 'other') pick(s); }); // then well-known chains
         state.nearby.forEach(pick);
         state.stores = picked;
       }
