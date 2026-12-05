@@ -1,0 +1,10 @@
+{
+  "name": "GrocerySmart",
+  "short_name": "GrocerySmart",
+  "description": "Find the cheapest store for every item on your grocery list.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f2f5ee",
+  "theme_color": "#1d5a37",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

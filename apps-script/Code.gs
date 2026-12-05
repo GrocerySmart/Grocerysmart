@@ -1,0 +1,240 @@
+/**
+ * GrocerySmart price service (Google Apps Script, bound to the "GrocerySmart Prices" Google Sheet).
+ *
+ * What it does:
+ *  - Serves prices to the website (doGet ?action=prices).
+ *  - Saves shopper receipt/flyer photos to Drive and logs them (doPost action=receipt).
+ *  - Logs requests for items GrocerySmart doesn't carry yet (doPost action=request).
+ *  - Every morning, refreshes Kroger-family prices from Kroger's public API for the
+ *    stores shoppers have actually picked (refreshKroger).
+ *
+ * Kroger keys are NEVER written in this file. Use the menu GrocerySmart > Enter Kroger keys,
+ * which stores them in this script's private settings (Script Properties).
+ */
+
+var CATALOG = [
+  ['milk','Whole milk','gal',1,'whole milk gallon'],
+  ['milk2','2% milk','gal',1,'2% reduced fat milk gallon'],
+  ['eggs','Large eggs','dozen',1,'large white eggs 12 ct'],
+  ['bread','Whole wheat bread','oz',20,'100% whole wheat bread'],
+  ['butter','Butter','lb',1,'salted butter 4 sticks'],
+  ['cheese','Shredded cheddar','oz',8,'shredded mild cheddar cheese'],
+  ['yogurt','Plain yogurt','oz',32,'plain yogurt 32 oz'],
+  ['bananas','Bananas','lb',2,'bananas'],
+  ['apples','Gala apples','lb',3,'gala apples'],
+  ['potatoes','Russet potatoes','lb',5,'russet potatoes 5 lb'],
+  ['onions','Yellow onions','lb',3,'yellow onions 3 lb'],
+  ['chicken','Chicken breast','lb',2,'boneless skinless chicken breast'],
+  ['beef','Ground beef 80/20','lb',1,'ground beef 80% lean'],
+  ['rice','Long grain rice','lb',5,'long grain white rice'],
+  ['pasta','Spaghetti','lb',1,'spaghetti pasta 16 oz'],
+  ['cereal','Cheerios','oz',18,'cheerios'],
+  ['oats','Old fashioned oats','oz',42,'old fashioned oats'],
+  ['pb','Peanut butter','oz',40,'creamy peanut butter'],
+  ['coffee','Ground coffee','oz',30,'ground coffee medium roast'],
+  ['oj','Orange juice','gal',0.40625,'orange juice 52 oz'],
+  ['beans','Black beans, canned','oz',15,'black beans 15 oz can'],
+  ['tp','Toilet paper','roll',12,'toilet paper 12 rolls']
+];
+
+var SHEETS = {
+  Prices:   ['storeKey','itemId','price','amount','source','updated','note'],
+  Stores:   ['storeKey','chain','name','lat','lon','krogerLocationId','lastRequested','lastRefreshed'],
+  Receipts: ['received','storeKey','storeName','chain','zip','photo','status'],
+  Requests: ['received','item','zip'],
+  Catalog:  ['itemId','name','unit','amountOnList','krogerSearch']
+};
+
+// ---------- menu & setup ----------
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('GrocerySmart')
+    .addItem('1. Set up this sheet', 'setup')
+    .addItem('2. Enter Kroger keys', 'setKrogerKeys')
+    .addItem('3. Refresh Kroger prices now', 'refreshKroger')
+    .addToUi();
+}
+
+function setup() {
+  var ss = SpreadsheetApp.getActive();
+  Object.keys(SHEETS).forEach(function (name) {
+    var sh = ss.getSheetByName(name) || ss.insertSheet(name);
+    if (sh.getLastRow() === 0) { sh.appendRow(SHEETS[name]); sh.setFrozenRows(1); }
+  });
+  var cat = ss.getSheetByName('Catalog');
+  if (cat.getLastRow() < 2) cat.getRange(2, 1, CATALOG.length, 5).setValues(CATALOG);
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('RECEIPT_FOLDER')) {
+    props.setProperty('RECEIPT_FOLDER', DriveApp.createFolder('GrocerySmart Receipts').getId());
+  }
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'refreshKroger') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('refreshKroger').timeBased().everyDays(1).atHour(5).create();
+  var def = ss.getSheetByName('Sheet1'); if (def && ss.getSheets().length > 1 && def.getLastRow() === 0) ss.deleteSheet(def);
+  SpreadsheetApp.getUi().alert('GrocerySmart is set up. Next: GrocerySmart > Enter Kroger keys.');
+}
+
+function setKrogerKeys() {
+  var ui = SpreadsheetApp.getUi();
+  var id = ui.prompt('Kroger Client ID', 'Paste the Client ID from developer.kroger.com', ui.ButtonSet.OK_CANCEL);
+  if (id.getSelectedButton() !== ui.Button.OK) return;
+  var secret = ui.prompt('Kroger Client Secret', 'Paste the Client Secret from developer.kroger.com', ui.ButtonSet.OK_CANCEL);
+  if (secret.getSelectedButton() !== ui.Button.OK) return;
+  PropertiesService.getScriptProperties().setProperties({ KROGER_ID: id.getResponseText().trim(), KROGER_SECRET: secret.getResponseText().trim() });
+  try { krogerToken_(true); ui.alert('Kroger keys saved and working.'); }
+  catch (e) { ui.alert('Saved, but Kroger rejected them: ' + e.message + '\nCheck the keys and try again.'); }
+}
+
+// ---------- web app ----------
+function json_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
+
+function doGet(e) {
+  var p = (e && e.parameter) || {};
+  if (p.action !== 'prices') return json_({ ok: true, service: 'GrocerySmart' });
+  var stores = [];
+  try { stores = JSON.parse(p.stores || '[]').slice(0, 5); } catch (err) { return json_({ ok: false, error: 'bad stores' }); }
+  var lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try { trackStores_(stores); } finally { lock.releaseLock(); }
+  var want = {}; stores.forEach(function (s) { want[String(s.k)] = 1; });
+  var out = {};
+  rows_('Prices').forEach(function (r) {
+    var k = String(r[0]); if (!want[k]) return;
+    var item = String(r[1]), prev = out[k] && out[k][item];
+    var entry = { p: +r[2], a: +r[3], src: String(r[4]), t: r[5] instanceof Date ? r[5].toISOString() : String(r[5]) };
+    if (!(entry.p > 0 && entry.a > 0)) return;
+    if (!prev || new Date(entry.t) > new Date(prev.t)) { out[k] = out[k] || {}; out[k][item] = entry; }
+  });
+  return json_({ ok: true, prices: out });
+}
+
+function doPost(e) {
+  var body = {};
+  try { body = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false }); }
+  var ss = SpreadsheetApp.getActive();
+  if (body.action === 'request') {
+    ss.getSheetByName('Requests').appendRow([new Date(), String(body.name || '').slice(0, 80), String(body.zip || '').slice(0, 5)]);
+    return json_({ ok: true });
+  }
+  if (body.action === 'receipt') {
+    var m = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(String(body.image || ''));
+    if (!m || m[2].length > 8e6) return json_({ ok: false, error: 'photo' });
+    var st = body.store || {};
+    var folder = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('RECEIPT_FOLDER'));
+    var stamp = Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd HHmmss');
+    var file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(m[2]), 'image/' + m[1], stamp + ' ' + String(st.n || 'store').slice(0, 40) + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1])));
+    ss.getSheetByName('Receipts').appendRow([new Date(), String(st.k || 'other'), String(st.n || ''), String(st.c || ''), String(body.zip || '').slice(0, 5), file.getUrl(), 'new']);
+    if (st.k && st.k !== 'other') trackStores_([{ k: st.k, c: st.c, n: st.n, lat: st.lat, lon: st.lon }]);
+    return json_({ ok: true });
+  }
+  return json_({ ok: false });
+}
+
+// ---------- stores ----------
+function rows_(name) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(name);
+  return sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+}
+
+function trackStores_(stores) {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Stores');
+  var data = rows_('Stores'), index = {};
+  data.forEach(function (r, i) { index[String(r[0])] = i + 2; });
+  var now = new Date();
+  stores.forEach(function (s) {
+    if (!s || !s.k) return;
+    var row = index[String(s.k)];
+    if (row) sh.getRange(row, 7).setValue(now);
+    else { sh.appendRow([String(s.k), String(s.c || 'other'), String(s.n || '').slice(0, 80), +s.lat || '', +s.lon || '', '', now, '']); index[String(s.k)] = sh.getLastRow(); }
+  });
+}
+
+// ---------- Kroger ----------
+function krogerToken_(force) {
+  var cache = CacheService.getScriptCache();
+  var tok = !force && cache.get('kroger_token'); if (tok) return tok;
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('KROGER_ID'), secret = props.getProperty('KROGER_SECRET');
+  if (!id || !secret) throw new Error('Kroger keys not entered yet');
+  var res = UrlFetchApp.fetch('https://api.kroger.com/v1/connect/oauth2/token', {
+    method: 'post', muteHttpExceptions: true,
+    headers: { Authorization: 'Basic ' + Utilities.base64Encode(id + ':' + secret) },
+    payload: { grant_type: 'client_credentials', scope: 'product.compact' }
+  });
+  if (res.getResponseCode() !== 200) throw new Error('token ' + res.getResponseCode());
+  var j = JSON.parse(res.getContentText());
+  cache.put('kroger_token', j.access_token, Math.max(60, (j.expires_in || 1800) - 120));
+  return j.access_token;
+}
+
+function krogerGet_(path, tok) {
+  var res = UrlFetchApp.fetch('https://api.kroger.com/v1/' + path, { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' } });
+  return res.getResponseCode() === 200 ? JSON.parse(res.getContentText()) : null;
+}
+
+// Converts a Kroger size string ("1 gal", "128 fl oz", "12 ct", "2 ct / 16 oz") into the catalog unit.
+function amountIn_(size, unit) {
+  var s = String(size || '').toLowerCase().replace(/,/g, '');
+  var pack = 1, mp = /(\d+(?:\.\d+)?)\s*(?:ct|pk|pack)\s*\/\s*(.*)/.exec(s);
+  if (mp) { pack = +mp[1]; s = mp[2]; }
+  var m = /(\d+(?:\.\d+)?|\d+\/\d+)\s*(fl\s*oz|gal|gallon|oz|lb|lbs|ct|count|rolls?|rl|dozen|doz|qt|pt)\b/.exec(s);
+  if (!m) return 0;
+  var q = m[1].indexOf('/') > -1 ? eval_(m[1]) : +m[1], u = m[2].replace(/\s+/g, ' ');
+  var v = 0;
+  if (unit === 'gal') v = u === 'gal' || u === 'gallon' ? q : u === 'fl oz' ? q / 128 : u === 'qt' ? q / 4 : u === 'pt' ? q / 8 : 0;
+  else if (unit === 'dozen') v = u === 'ct' || u === 'count' ? q / 12 : u === 'dozen' || u === 'doz' ? q : 0;
+  else if (unit === 'lb') v = u === 'lb' || u === 'lbs' ? q : u === 'oz' ? q / 16 : 0;
+  else if (unit === 'oz') v = u === 'oz' ? q : u === 'lb' || u === 'lbs' ? q * 16 : 0;
+  else if (unit === 'roll') v = /roll|rl|ct|count/.test(u) ? q : 0;
+  return v * pack;
+}
+function eval_(frac) { var p = frac.split('/'); return +p[0] / +p[1]; }
+
+function refreshKroger() {
+  var started = Date.now(), tok;
+  try { tok = krogerToken_(); } catch (e) { Logger.log(e.message); return; }
+  var ss = SpreadsheetApp.getActive(), storeSh = ss.getSheetByName('Stores'), priceSh = ss.getSheetByName('Prices');
+  var monthAgo = Date.now() - 30 * 864e5, today = new Date(new Date().toDateString());
+  var stores = rows_('Stores').map(function (r, i) { return { row: i + 2, r: r }; })
+    .filter(function (x) { return x.r[1] === 'kroger' && x.r[6] && new Date(x.r[6]).getTime() > monthAgo && !(x.r[7] && new Date(x.r[7]) >= today); })
+    .sort(function (a, b) { return new Date(a.r[7] || 0) - new Date(b.r[7] || 0); });
+  var cat = rows_('Catalog');
+  for (var i = 0; i < stores.length; i++) {
+    if (Date.now() - started > 4.5 * 60 * 1000) break; // finish the rest on the next run
+    var st = stores[i], loc = st.r[5];
+    if (!loc) {
+      var lj = krogerGet_('locations?filter.latLong.near=' + st.r[3] + ',' + st.r[4] + '&filter.radiusInMiles=1&filter.limit=1', tok);
+      loc = lj && lj.data && lj.data[0] && lj.data[0].locationId;
+      if (!loc) { storeSh.getRange(st.row, 8).setValue(new Date()); continue; }
+      storeSh.getRange(st.row, 6).setValue(loc);
+    }
+    var reqs = cat.map(function (c) {
+      return { url: 'https://api.kroger.com/v1/products?filter.term=' + encodeURIComponent(c[4]) + '&filter.locationId=' + loc + '&filter.limit=20',
+               headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' }, muteHttpExceptions: true };
+    });
+    var res = UrlFetchApp.fetchAll(reqs), now = new Date(), out = [];
+    res.forEach(function (r, ci) {
+      if (r.getResponseCode() !== 200) return;
+      var c = cat[ci], best = null;
+      (JSON.parse(r.getContentText()).data || []).forEach(function (prod) {
+        (prod.items || []).forEach(function (it) {
+          var pr = it.price || {}, price = pr.promo > 0 ? pr.promo : pr.regular;
+          var amt = amountIn_(it.size, c[2]);
+          if (!(price > 0 && amt > 0)) return;
+          if (!best || price / amt < best.price / best.amt) best = { price: price, amt: amt, desc: prod.description + ' ' + it.size };
+        });
+      });
+      if (best) out.push([st.r[0], c[0], best.price, best.amt, 'kroger', now, best.desc]);
+    });
+    if (out.length) priceSh.getRange(priceSh.getLastRow() + 1, 1, out.length, 7).setValues(out);
+    storeSh.getRange(st.row, 8).setValue(now);
+  }
+  pruneOld_();
+}
+
+// Keeps the Prices sheet small: drops Kroger rows older than 14 days.
+function pruneOld_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Prices'), data = rows_('Prices');
+  var cut = Date.now() - 14 * 864e5;
+  var keep = data.filter(function (r) { return r[4] !== 'kroger' || new Date(r[5]).getTime() > cut; });
+  if (keep.length === data.length) return;
+  sh.getRange(2, 1, Math.max(data.length, 1), 7).clearContent();
+  if (keep.length) sh.getRange(2, 1, keep.length, 7).setValues(keep);
+}

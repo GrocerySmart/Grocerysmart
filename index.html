@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GrocerySmart — Find the cheapest store for your list</title>
+<meta name="description" content="Build your grocery list and see the best per-unit price at the stores near you.">
+<meta name="theme-color" content="#1d5a37">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="GrocerySmart">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f2f5ee,#0e1812);--card:light-dark(#ffffff,#16241b);--ink:light-dark(#16231a,#e9f0ea);--soft:light-dark(#5b6b60,#a3b4a8);--line:light-dark(#dfe6dc,#26382c);--green:light-dark(#2f7d4f,#5fbf84);--deep:#1d5a37;--amber:#f2a516;--tag:light-dark(#fff6dc,#2b2614)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.top{background:var(--deep);color:#fff;padding:18px max(4vw,16px) 22px}
+.top-in{max-width:1180px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+.brand{display:flex;align-items:center;gap:12px;margin-right:auto}
+.brand img{width:48px;height:48px;flex:none;background:#fff;border-radius:14px;padding:5px}
+.brand b{font-size:clamp(24px,4vw,30px);font-weight:800;letter-spacing:-.02em;line-height:1}
+.brand small{display:block;font-size:14px;opacity:.85;margin-top:3px}
+.loc{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:999px;padding:6px 8px 6px 14px;font-size:15px}
+.loc input{width:6.5em;border:0;background:#fff;color:#16231a;border-radius:999px;padding:7px 12px;font-size:16px}
+.loc button{min-height:36px;border:0;border-radius:999px;padding:0 14px;background:#fff;color:#1d5a37;font-weight:600;font-size:14px}
+.loc .gps{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.4)}
+.note{max-width:1180px;margin:10px auto 0;font-size:13px;opacity:.85}
+.wrap{max-width:1180px;margin:0 auto;padding:22px max(4vw,16px) 120px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px}
+h2{font-size:20px;font-weight:800;margin:0 0 4px;letter-spacing:-.01em}
+.sub{color:var(--soft);font-size:14px;margin:0 0 14px}
+.side{position:sticky;top:16px;display:grid;gap:16px}
+@media (max-width:820px){.wrap{grid-template-columns:minmax(0,1fr)}.side{position:static;order:-1}}
+.save{background:var(--card);border:2px solid var(--amber);border-radius:18px;padding:20px}
+.save .big{font-size:clamp(40px,7vw,56px);font-weight:800;line-height:1;letter-spacing:-.03em;margin:6px 0 4px;white-space:nowrap}
+.save .big span{color:var(--amber)}
+.bars{display:grid;gap:10px;margin-top:16px}
+.bar{display:grid;grid-template-columns:7.2em minmax(0,1fr) auto;gap:10px;align-items:center;font-size:15px}
+.bar>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .tr{height:22px;background:var(--bg);border-radius:6px;overflow:hidden}
+.bar .fl{height:100%;border-radius:6px;background:color-mix(in srgb,var(--soft) 45%,transparent);transition:width .5s ease}
+.bar.split .fl{background:var(--green)}
+.bar.split b{color:var(--green)}
+.bar em{font-style:normal;color:var(--soft);font-size:13px;white-space:nowrap}
+.bar b{white-space:nowrap;font-variant-numeric:tabular-nums}
+.fine{font-size:13px;color:var(--soft);margin:12px 0 0}
+.add{display:flex;gap:8px;margin-bottom:10px}
+.add input{flex:1;font-size:16px;padding:11px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg)}
+.btn{min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--green);color:#fff;font-weight:600}
+.btn.ghost{background:transparent;border:1.5px dashed var(--line);color:var(--soft);font-weight:500;width:100%;padding:10px;font-size:14px;cursor:default}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.chip{min-height:36px;padding:0 12px;border-radius:999px;border:1.5px solid var(--line);background:transparent;font-size:14px}
+.chip:hover{border-color:var(--green)}
+.rows{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.row h3{margin:0;font-size:17px;font-weight:600}
+.row .amt{font-size:14px;color:var(--soft)}
+.qty{display:inline-flex;align-items:center;gap:2px;margin-top:6px}
+.qty button{width:32px;height:32px;border-radius:8px;border:1.5px solid var(--line);background:transparent;font-weight:600}
+.qty span{min-width:2em;text-align:center;font-variant-numeric:tabular-nums}
+.qty .rm{width:auto;padding:0 10px;margin-left:8px;font-size:13px;font-weight:500;color:var(--soft)}
+.tag{position:relative;background:var(--tag);border:1.5px solid var(--amber);border-radius:6px 10px 10px 6px;padding:8px 12px 8px 18px;text-align:right;min-width:9.5em}
+.tag::before{content:"";position:absolute;left:6px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--card);border:1.5px solid var(--amber)}
+.tag .st{font-size:13px;font-weight:600;color:var(--green);display:block}
+.tag .pr{font-size:22px;font-weight:800;line-height:1.1;white-space:nowrap}
+.tag .un{font-size:13px;color:var(--soft);white-space:nowrap}
+.tag.none{background:transparent;border-style:dashed;border-color:var(--line);text-align:left}
+.tag.none .un{white-space:normal}
+.others{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--soft)}
+.others b{font-weight:600;color:var(--ink)}
+.stores{display:grid;gap:8px;max-height:430px;overflow-y:auto;padding-right:2px}
+.store{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;min-height:52px;padding:8px 12px;border:1.5px solid var(--line);border-radius:12px;background:transparent;text-align:left;width:100%}
+.store[aria-pressed=true]{border-color:var(--green);background:color-mix(in srgb,var(--green) 10%,transparent)}
+.store .dot{width:20px;height:20px;border-radius:6px;border:2px solid var(--line)}
+.store[aria-pressed=true] .dot{background:var(--green);border-color:var(--green)}
+.store b{font-weight:600;display:block}
+.store small{color:var(--soft);font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.store .mi{font-size:13px;color:var(--soft);white-space:nowrap}
+.status{font-size:14px;color:var(--soft);padding:8px 0}
+.snap{position:fixed;right:max(4vw,16px);bottom:20px;z-index:5;display:flex;align-items:center;gap:10px;min-height:56px;padding:0 22px;border-radius:999px;border:0;background:var(--amber);color:#1b1404;font-weight:800;font-size:17px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.snap svg{width:24px;height:24px}
+dialog{border:0;border-radius:18px;padding:22px;max-width:min(440px,92vw);background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(10,20,14,.55)}
+dialog h2{margin-bottom:8px}
+dialog select{width:100%;font-size:16px;padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);margin-top:12px}
+.drop{display:grid;place-items:center;gap:6px;border:2px dashed var(--line);border-radius:14px;padding:22px;text-align:center;margin:12px 0;cursor:pointer}
+.drop img{max-width:100%;max-height:220px;border-radius:10px}
+.acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.acts .alt{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+footer{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px) 110px;font-size:13px;color:var(--soft)}
+footer a{color:inherit}
+@media (max-width:520px){.row{grid-template-columns:minmax(0,1fr)}.tag{text-align:left}.bar{grid-template-columns:6em minmax(0,1fr) auto}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="brand">
+      <img src="icon.svg" alt="">
+      <div><b>GrocerySmart</b><small>The cheapest store for every item on your list</small></div>
+    </div>
+    <form id="locForm" class="loc">
+      <label for="zip">Stores near</label>
+      <input id="zip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="ZIP code" autocomplete="postal-code">
+      <button type="submit">Find stores</button>
+      <button type="button" class="gps" id="gps">Use my location</button>
+    </form>
+  </div>
+  <p id="topNote" class="note"></p>
+</header>
+
+<main class="wrap">
+  <section class="card" aria-labelledby="list-h">
+    <h2 id="list-h">Your list</h2>
+    <p class="sub">Each tag shows the best per-unit price among your stores.</p>
+    <form id="add" class="add">
+      <input id="item" list="catalog" placeholder="Add an item, like rice or butter" autocomplete="off" aria-label="Add an item">
+      <datalist id="catalog"></datalist>
+      <button class="btn" type="submit">Add</button>
+    </form>
+    <div id="chips" class="chips" aria-label="Quick add"></div>
+    <ul id="rows" class="rows"></ul>
+  </section>
+
+  <aside class="side">
+    <section class="save" aria-live="polite">
+      <h2>Split your trip</h2>
+      <div id="big" class="big"></div>
+      <p id="saveLine" class="sub" style="margin:0"></p>
+      <div id="bars" class="bars"></div>
+      <p class="fine">Totals compare the same amount of each item at every store, so bulk sizes count fairly.</p>
+    </section>
+    <section class="card">
+      <h2>Your stores</h2>
+      <p class="sub">Pick up to 3. <span id="pickCount"></span></p>
+      <div id="stores" class="stores"></div>
+    </section>
+    <section class="card">
+      <h2>Shop this list</h2>
+      <p class="sub">Send your list to Instacart for pickup or delivery from stores near you.</p>
+      <button class="btn ghost" type="button" disabled>Coming soon</button>
+    </section>
+  </aside>
+</main>
+
+<footer>
+  <p>Prices are estimates from store data and shopper receipts, and stores can change them at any time. Check the shelf price before you buy. Each price shows when it was last updated.</p>
+  <p>Store locations © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. GrocerySmart is not affiliated with the stores shown.</p>
+</footer>
+
+<button id="snap" class="snap" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Snap a receipt</button>
+<dialog id="dlg" aria-labelledby="dlg-h">
+  <h2 id="dlg-h">Share prices from a receipt or flyer</h2>
+  <p class="sub" style="margin:0">Take one clear photo. You don't type anything: GrocerySmart reads it and adds the prices, usually within a day.</p>
+  <label for="rStore" class="sub" style="display:block;margin:12px 0 0">Which store is it from?</label>
+  <select id="rStore"></select>
+  <label class="drop" for="photo"><span id="dropText"><b>Tap to take or choose a photo</b><br><span class="sub">Receipt or weekly flyer</span></span><img id="thumb" alt="" hidden></label>
+  <input id="photo" type="file" accept="image/*" capture="environment" hidden>
+  <p id="dlgMsg" class="fine" style="margin:0 0 12px"></p>
+  <div class="acts"><button class="btn alt" type="button" id="close">Close</button><button class="btn" type="button" id="send" disabled>Send photo</button></div>
+</dialog>
+
+<script src="config.js"></script>
+<script src="catalog.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
