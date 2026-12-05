@@ -333,7 +333,7 @@ function render() {
     var missing = best ? state.stores.filter(function (s) { return !of.some(function (o) { return o.s.k === s.k; }); }) : [];
     var oth = of.slice(1).map(function (o) { return '<span>' + esc(o.s.name) + ' <b>' + v.per(o.unit) + '</b></span>'; })
       .concat(missing.map(function (s) { return '<span>' + esc(s.name) + ' no price yet</span>'; })).join('');
-    var sim = v.sim ? '<div class="sim"><b>Similar for less:</b> ' + esc(pname(v.sim.x.p)) + ' at ' + esc(v.sim.s.name) + ', ' + money(v.sim.price) + ' (' + v.per(v.sim.unit) + ')' + (v.sim.save > 0.005 ? '. You’d save about ' + money(v.sim.save) + '.' : '.') + '</div>' : '';
+    var sim = v.sim ? '<div class="sim"><b>Similar for less:</b> ' + esc(pname(v.sim.x.p)) + ' at ' + esc(v.sim.s.name) + ', ' + money(v.sim.price) + ' (' + v.per(v.sim.unit) + ')' + (v.sim.save > 0.005 ? '. You’d save about ' + money(v.sim.save) + '.' : '.') + ' <button type="button" class="swap" data-swap="' + i + '">Switch to this</button></div>' : '';
     return '<li class="row"><div><h3>' + esc(v.name) + '</h3><span class="amt">' + esc(v.amt) + (l.q > 1 ? ' × ' + l.q : '') + '</span>' +
       '<div class="qty"><button type="button" data-q="' + i + '" data-d="-1" aria-label="Fewer">−</button><span>' + l.q + '</span><button type="button" data-q="' + i + '" data-d="1" aria-label="More">+</button><button type="button" class="rm brandb" data-pick="' + i + '">' + (v.cat || l.pref === 'any' ? 'Choose brand' : 'Change') + '</button><button type="button" class="rm" data-rm="' + i + '">Remove</button></div></div>' +
       tag + (oth ? '<div class="others">' + oth + '</div>' : '') + sim + '</li>';
@@ -386,6 +386,14 @@ document.addEventListener('click', function (e) {
   else if (t.dataset.q) { var l = state.list[+t.dataset.q]; l.q = Math.max(1, l.q + (+t.dataset.d)); render(); }
   else if (t.dataset.rm) { state.list.splice(+t.dataset.rm, 1); render(); }
   else if (t.dataset.pick) { pickerForRow(+t.dataset.pick); }
+  else if (t.dataset.swap) {
+    var sl = state.list[+t.dataset.swap], sv = sl && view(sl);
+    if (!sv || !sv.sim) return;
+    var sp = sv.sim.x.p, before = found[fkey(sl.term, sl.mine && sl.mine.id || '')];
+    sl.pref = 'mine'; sl.mine = { id: sp.id, b: sp.b, d: sp.d, s: sp.s, w: sp.w, img: sp.img }; sl.name = cap(clean(sp.d));
+    if (before && !found[fkey(sl.term, sp.id)]) found[fkey(sl.term, sp.id)] = before; // already have its prices
+    render();
+  }
   else if (t.dataset.store) {
     var k = t.dataset.store, on = state.stores.some(function (s) { return s.k === k; });
     if (on) state.stores = state.stores.filter(function (s) { return s.k !== k; });
