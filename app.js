@@ -24,7 +24,7 @@ function chainOf(name) {
   for (var i = 0; i < CHAINS.length; i++) if (CHAINS[i][1].test(name)) return CHAINS[i][0];
   return 'other';
 }
-var SRC = { kroger: 'Kroger price feed', walmart: 'Walmart price feed', receipt: 'Shopper receipts', sample: 'Sample prices' };
+var SRC = { kroger: 'Kroger price feed', walmart: 'Walmart price feed', receipt: 'Shopper receipts', flyer: 'Store flyer', sample: 'Sample prices' };
 
 // ---- state ----
 var state = { zip: '', here: null, nearby: [], stores: [], list: [{id:'milk',q:1},{id:'eggs',q:1},{id:'bread',q:1},{id:'chicken',q:1},{id:'bananas',q:1},{id:'cereal',q:1}] };
