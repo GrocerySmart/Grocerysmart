@@ -29,6 +29,160 @@ var SRC = { kroger: 'Kroger price feed', walmart: 'Walmart price feed', receipt:
 // ---- state ----
 var state = { zip: '', here: null, nearby: [], stores: [], list: [{id:'milk',q:1},{id:'eggs',q:1},{id:'bread',q:1},{id:'chicken',q:1},{id:'bananas',q:1},{id:'cereal',q:1}] };
 var prices = {}; // storeKey -> itemId -> {p, a, src, t}
+
+// ---- brands, kinds and live shelf search ----
+// Store-brand labels (Kroger family first, then other chains for later price feeds).
+var STORE_BRAND = /^(kroger|private selection|simple truth|heritage farm|comforts|home chef|smart way|psst|luvsome|abound|bakery fresh goodness|harris teeter|ht traders|ralphs|fred meyer|king soopers|dillons|smith'?s|fry'?s|qfc|mariano'?s|pick ?'?n ?save|great value|sam'?s choice|marketside|kirkland signature|simply nature|happy farms|clancy'?s|millville|friendly farms|publix|greenwise|365\b|good ?& ?gather|market pantry|favorite day|food lion|nature'?s promise|signature (select|farms)|o organics|lucerne|h-e-b|hill country fare|wegmans|member'?s mark)/i;
+function V(l, t, m, c) { return { l: l, t: t, m: m, c: c || '' }; }
+// "What kind?" choices. t = what we search for, m = words a product must contain, c = matching starter item.
+var VARIANTS = {
+  milk: [V('Whole', 'whole milk', ['whole', 'milk'], 'milk'), V('2%', '2% reduced fat milk', ['2%', 'milk'], 'milk2'), V('1%', '1% low fat milk', ['1%', 'milk']), V('Skim', 'fat free skim milk', ['milk']), V('Lactose-free', 'lactose free milk', ['lactose', 'milk']), V('Almond', 'almond milk', ['almond']), V('Oat', 'oat milk', ['oat']), V('Soy', 'soy milk', ['soy'])],
+  egg: [V('Large', 'large eggs', ['egg'], 'eggs'), V('Extra large', 'extra large eggs', ['extra large', 'egg']), V('Cage-free', 'cage free eggs', ['cage free', 'egg']), V('Organic', 'organic eggs', ['organic', 'egg']), V('Egg whites', 'liquid egg whites', ['egg white'])],
+  bread: [V('Whole wheat', 'whole wheat bread', ['wheat', 'bread'], 'bread'), V('White', 'white bread', ['white', 'bread']), V('Multigrain', 'multigrain bread', ['grain', 'bread']), V('Gluten-free', 'gluten free bread', ['gluten', 'bread'])],
+  coffee: [V('Ground', 'ground coffee', ['coffee'], 'coffee'), V('Whole bean', 'whole bean coffee', ['bean', 'coffee']), V('K-Cup pods', 'coffee k-cup pods', ['coffee', 'pod']), V('Instant', 'instant coffee', ['instant', 'coffee'])],
+  'peanut butter': [V('Creamy', 'creamy peanut butter', ['peanut', 'creamy'], 'pb'), V('Crunchy', 'crunchy peanut butter', ['peanut', 'crunch']), V('Natural', 'natural peanut butter', ['peanut', 'natural'])],
+  yogurt: [V('Plain', 'plain yogurt', ['yogurt', 'plain'], 'yogurt'), V('Greek', 'greek yogurt', ['greek', 'yogurt']), V('Vanilla', 'vanilla yogurt', ['vanilla', 'yogurt'])],
+  cheese: [V('Shredded cheddar', 'shredded cheddar cheese', ['cheddar'], 'cheese'), V('Sliced', 'sliced cheese', ['slice', 'cheese']), V('Mozzarella', 'shredded mozzarella cheese', ['mozzarella']), V('Block cheddar', 'cheddar cheese block', ['cheddar'])],
+  rice: [V('Long grain white', 'long grain white rice', ['rice'], 'rice'), V('Brown', 'brown rice', ['brown', 'rice']), V('Jasmine', 'jasmine rice', ['jasmine']), V('Instant', 'instant rice', ['instant', 'rice'])]
+};
+var STOP = /^(the|and|with|for|of|an|my|brand|store|any|or|fresh|pack|oz|lb|lbs|ct|gal|gallon|count|bag|box|can|jar|bottle|size)$/;
+function stem(w) { return w.length > 4 ? w.replace(/(es|s)$/, '') : w.replace(/s$/, ''); }
+function mustWords(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9% ]/g, ' ').split(/\s+/)
+    .filter(function (w) { return w && !STOP.test(w) && !/^\d+$/.test(w) && (w.length > 2 || /%/.test(w)); }).map(stem).slice(0, 3);
+}
+function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
+function clean(s) { return String(s || '').replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim(); }
+function pname(p) { return clean(p.d) + (p.s ? ', ' + p.s : ''); }
+function variantsFor(text) {
+  var t = ' ' + String(text || '').toLowerCase().replace(/[^a-z0-9% ]/g, ' ') + ' ';
+  var key = Object.keys(VARIANTS).filter(function (k) { return t.indexOf(' ' + k) > -1; })[0];
+  if (!key) return null;
+  var vars = VARIANTS[key], v = -1;
+  vars.forEach(function (x, i) { if (v < 0 && t.indexOf(' ' + x.l.toLowerCase()) > -1) v = i; });
+  return { vars: vars, v: v };
+}
+function sameBrand(a, b) {
+  a = String(a || '').toLowerCase().replace(/[^a-z0-9]/g, ''); b = String(b || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return !!(a && b && (a.indexOf(b) > -1 || b.indexOf(a) > -1));
+}
+// Package size -> {q, g}: g is 'wt' (ounces), 'vol' (fluid ounces) or 'ct' (count).
+function norm(size, soldBy) {
+  var s = String(size || '').toLowerCase().replace(/,/g, ''), pack = 1;
+  var mp = /(\d+(?:\.\d+)?)\s*(?:ct|pk|pack|count)\s*\/\s*(.*)/.exec(s); if (mp) { pack = +mp[1]; s = mp[2]; }
+  var m = /(\d+(?:\.\d+)?|\d+\/\d+)\s*(fl\.?\s*oz|gal(?:lon)?s?|oz|lbs?|ct|count|rolls?|rl|dozen|doz|qt|pt|liters?|l|ml|each|ea|pk|pack)\b/.exec(s);
+  if (!m) return soldBy === 'WEIGHT' ? { q: 16, g: 'wt' } : null;
+  var q = m[1].indexOf('/') > -1 ? +m[1].split('/')[0] / +m[1].split('/')[1] : +m[1], u = m[2].replace(/[\s.]/g, ''), g = 'ct';
+  if (u === 'oz') g = 'wt';
+  else if (/^lbs?$/.test(u)) { g = 'wt'; q *= 16; }
+  else if (u === 'floz') g = 'vol';
+  else if (/^gal/.test(u)) { g = 'vol'; q *= 128; }
+  else if (u === 'qt') { g = 'vol'; q *= 32; }
+  else if (u === 'pt') { g = 'vol'; q *= 16; }
+  else if (u === 'l' || /^liter/.test(u)) { g = 'vol'; q *= 33.814; }
+  else if (u === 'ml') { g = 'vol'; q /= 29.5735; }
+  else if (u === 'dozen' || u === 'doz') q *= 12;
+  q *= pack;
+  return q > 0 ? { q: q, g: g } : null;
+}
+function per(u, g, ref) {
+  if (g === 'wt' && ref >= 16) return unitTxt(u * 16, 'lb');
+  if (g === 'vol' && ref >= 64) return unitTxt(u * 128, 'gal');
+  if (g === 'vol' && ref >= 24) return unitTxt(u * 32, 'qt');
+  return unitTxt(u, g === 'wt' ? 'oz' : g === 'vol' ? 'fl oz' : 'each');
+}
+
+var TTL = 6 * 36e5, found = {}, busy = {};
+try { found = JSON.parse(localStorage.getItem('gs-found') || '{}'); } catch (e) { found = {}; }
+function saveFound() {
+  var keys = Object.keys(found).sort(function (a, b) { return found[b].t - found[a].t; });
+  keys.forEach(function (k, i) { if (i >= 40 || Date.now() - found[k].t > 2 * TTL) delete found[k]; });
+  try { localStorage.setItem('gs-found', JSON.stringify(found)); } catch (e) {}
+}
+function storePayload() { return state.stores.map(function (s) { return { k: s.k, c: s.chain, n: s.name, lat: s.lat, lon: s.lon }; }); }
+function fkey(term, ids) { return term + '|' + (ids || '') + '|' + state.stores.map(function (s) { return s.k; }).join(','); }
+function demoProducts(term) {
+  var T = term.replace(/\b\w/g, function (c) { return c.toUpperCase(); }), base = 2 + (term.length % 5);
+  var rows = [['Kroger', 'Kroger ' + T, '16 oz', 1], ['Private Selection', 'Private Selection ' + T, '16 oz', 1.35], ['Brand Co', 'Brand Co ' + T, '12 oz', 1.25], ['Brand Co', 'Brand Co ' + T, '24 oz', 2.3]];
+  return rows.map(function (r, i) {
+    var at = {};
+    state.stores.forEach(function (s, si) { if (s.chain === 'kroger' || si === 0) at[s.k] = +(base * r[3] * (1 + si * 0.04)).toFixed(2); });
+    return { id: 'demo' + i, b: r[0], d: r[1], s: r[2], w: '', img: '', at: at };
+  });
+}
+// Live shelf search (Kroger family for now). Results are kept 6 hours on this phone.
+function searchFor(term, ids, cb) {
+  var k = fkey(term, ids), f = found[k];
+  if (f && Date.now() - f.t < TTL) { if (cb) cb(f.p); return; }
+  if (DEMO) { found[k] = { t: Date.now(), p: demoProducts(term) }; if (cb) setTimeout(function () { cb(found[k].p); }, 300); return; }
+  if (!CFG.api) return;
+  if (busy[k]) { busy[k].push(cb); return; }
+  busy[k] = [cb];
+  var done = function (p, ok) {
+    found[k] = { t: ok ? Date.now() : Date.now() - TTL + 12e4, p: p }; saveFound();
+    var cbs = busy[k] || []; delete busy[k]; cbs.forEach(function (fn) { if (fn) fn(p); });
+  };
+  fetch(CFG.api + '?action=search&q=' + encodeURIComponent(term) + (ids ? '&ids=' + encodeURIComponent(ids) : '') + '&stores=' + encodeURIComponent(JSON.stringify(storePayload())))
+    .then(function (r) { return r.json(); })
+    .then(function (j) { done((j && j.products) || [], !!(j && j.ok && j.products)); })
+    .catch(function () { done((f && f.p) || [], false); });
+}
+function matches(l, prods) {
+  var must = l.must || [], list = [];
+  (prods || []).forEach(function (p) {
+    var n = norm(p.s, p.w); if (!n) return;
+    var d = (p.b + ' ' + p.d).toLowerCase(), mine = !!(l.mine && l.mine.id && p.id === l.mine.id);
+    if (!mine && !must.every(function (w) { return d.indexOf(w) > -1; })) return;
+    list.push({ p: p, n: n, mine: mine });
+  });
+  var mn = l.mine && norm(l.mine.s, l.mine.w), g = mn && mn.g;
+  if (!g) { var cnt = {}; list.forEach(function (x) { cnt[x.n.g] = (cnt[x.n.g] || 0) + 1; }); g = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; })[0]; }
+  list = list.filter(function (x) { return x.n.g === g; });
+  var qs = list.map(function (x) { return x.n.q; }).sort(function (a, b) { return a - b; });
+  var ref = mn ? mn.q : (qs[Math.floor(qs.length / 2)] || 1);
+  return { g: g, ref: ref, list: list };
+}
+function priceAt(x, s) { return (x.p.at && x.p.at[s.k]) || 0; }
+function bestAt(pool, s, t) {
+  var b = null;
+  pool.forEach(function (x) { var pr = priceAt(x, s); if (pr > 0 && (!b || pr / x.n.q < b.unit)) b = { s: s, unit: pr / x.n.q, price: pr, x: x, src: 'kroger', t: t }; });
+  return b;
+}
+function closestAt(pool, s, ref, t) {
+  var b = null, gap = 1e9;
+  pool.forEach(function (x) { var pr = priceAt(x, s), d = Math.abs(Math.log(x.n.q / ref)); if (pr > 0 && d < gap) { gap = d; b = { s: s, unit: pr / x.n.q, price: pr, x: x, src: 'kroger', t: t }; } });
+  return b;
+}
+// Everything the list row and the totals need for one item.
+function view(l) {
+  var it = byId[l.id];
+  if (it && !l.term) {
+    return { cat: true, name: it.name, amt: it.amt, ref: it.std, per: function (u) { return unitTxt(u, it.unit); },
+      of: offers(it).map(function (o) { return { s: o.s, unit: o.unit, price: o.unit * it.std, src: o.src, t: o.t }; }) };
+  }
+  var amt = l.pref === 'mine' && l.mine ? 'Your brand: ' + clean(l.mine.b || l.mine.d) + (l.mine.s ? ', ' + l.mine.s : '') : l.pref === 'store' ? 'Store brand' : 'Any brand, cheapest';
+  var ids = l.mine && l.mine.id ? l.mine.id : '', f = found[fkey(l.term, ids)];
+  if (!f || Date.now() - f.t > TTL) searchFor(l.term, ids, function () { render(); });
+  if (!f) return { name: l.name, amt: amt, ref: 1, per: function () { return ''; }, of: [], loading: !!(CFG.api || DEMO) };
+  var m = matches(l, f.p), t = new Date(f.t).toISOString();
+  var fits = m.list.filter(function (x) { return x.n.q >= m.ref / 3 && x.n.q <= m.ref * 3; });
+  var pool = l.pref === 'store' ? fits.filter(function (x) { return STORE_BRAND.test(clean(x.p.b)); }) : fits;
+  var exact = m.list.filter(function (x) { return x.mine; });
+  var brand = l.mine ? m.list.filter(function (x) { return sameBrand(x.p.b, l.mine.b); }) : [];
+  var of = [];
+  state.stores.forEach(function (s) {
+    var o = l.pref === 'mine' ? (bestAt(exact, s, t) || closestAt(brand, s, m.ref, t)) : bestAt(pool, s, t);
+    if (o) of.push(o);
+  });
+  of.sort(function (a, b) { return a.unit - b.unit; });
+  var sim = null;
+  if (l.pref !== 'any') {
+    state.stores.forEach(function (s) { var o = bestAt(fits, s, t); if (o && (!sim || o.unit < sim.unit)) sim = o; });
+    if (sim && of[0] && (sim.x.p.id === of[0].x.p.id || sim.unit > of[0].unit * 0.95)) sim = null;
+    if (sim) sim.save = of[0] ? (of[0].unit - sim.unit) * m.ref * (l.q || 1) : 0;
+  }
+  return { name: l.name, amt: amt, ref: m.ref, per: function (u) { return per(u, m.g, m.ref); }, of: of, sim: sim, any: m.list.length };
+}
 try { var s = JSON.parse(localStorage.getItem('gs-v2') || 'null'); if (s && Array.isArray(s.list)) { state = Object.assign(state, s); } } catch (e) {}
 function save() { try { localStorage.setItem('gs-v2', JSON.stringify(state)); } catch (e) {} }
 var myId = '';
@@ -161,18 +315,26 @@ function render() {
   $('chips').innerHTML = CAT.filter(function (c) { return !state.list.some(function (l) { return l.id === c.id; }); }).slice(0, 6)
     .map(function (c) { return '<button class="chip" type="button" data-add="' + c.id + '">+ ' + esc(c.name) + '</button>'; }).join('');
   var hasStores = state.stores.length > 0;
+  var hasKroger = state.stores.some(function (s) { return s.chain === 'kroger'; });
+  var views = state.list.map(view);
   $('rows').innerHTML = state.list.map(function (l, i) {
-    var it = byId[l.id] || { id: l.id, name: l.name || 'Item', amt: '', std: 1, unit: '' };
-    var of = byId[l.id] ? offers(it) : [], best = of[0];
+    var v = views[i], of = v.of, best = of[0];
+    var none = !hasStores ? 'Pick your stores to see prices.'
+      : v.loading ? 'Checking the shelves…'
+      : v.cat ? 'No price at your stores yet. Snap a receipt or this week’s flyer to add it and earn points.'
+      : !hasKroger ? 'Brand prices come live from Kroger-family stores for now. Snap a receipt to add your other stores.'
+      : l.pref === 'mine' ? 'Your brand isn’t on the shelf at your stores right now.'
+      : v.any ? 'Not in stock at your stores right now.' : 'No match on the shelves. Tap “Change” to try a simpler name.';
     var tag = best
-      ? '<div class="tag"><span class="st">' + esc(best.s.name) + '</span><span class="pr">' + money(best.unit * it.std * l.q) + '</span><br><span class="un">' + unitTxt(best.unit, it.unit) + ' · ' + esc(ago(best.t)) + '</span></div>'
-      : '<div class="tag none"><span class="un">' + (!hasStores ? 'Pick your stores to see prices.' : byId[l.id] ? 'No price at your stores yet. Snap a receipt or this week\u2019s flyer to add it and earn points.' : 'Not in GrocerySmart yet. We’ve noted the request.') + '</span></div>';
+      ? '<div class="tag"><span class="st">' + esc(best.s.name) + '</span><span class="pr">' + money(v.cat ? best.unit * v.ref * l.q : best.price * l.q) + '</span><br><span class="un">' + v.per(best.unit) + ' · ' + esc(ago(best.t)) + '</span>' + (best.x ? '<span class="pd">' + esc(pname(best.x.p)) + '</span>' : '') + '</div>'
+      : '<div class="tag none"><span class="un">' + none + '</span></div>';
     var missing = best ? state.stores.filter(function (s) { return !of.some(function (o) { return o.s.k === s.k; }); }) : [];
-    var oth = of.slice(1).map(function (o) { return '<span>' + esc(o.s.name) + ' <b>' + unitTxt(o.unit, it.unit) + '</b></span>'; })
+    var oth = of.slice(1).map(function (o) { return '<span>' + esc(o.s.name) + ' <b>' + v.per(o.unit) + '</b></span>'; })
       .concat(missing.map(function (s) { return '<span>' + esc(s.name) + ' no price yet</span>'; })).join('');
-    return '<li class="row"><div><h3>' + esc(it.name) + '</h3><span class="amt">' + esc(it.amt) + (l.q > 1 ? ' × ' + l.q : '') + '</span>' +
-      '<div class="qty"><button type="button" data-q="' + i + '" data-d="-1" aria-label="Fewer">−</button><span>' + l.q + '</span><button type="button" data-q="' + i + '" data-d="1" aria-label="More">+</button><button type="button" class="rm" data-rm="' + i + '">Remove</button></div></div>' +
-      tag + (oth ? '<div class="others">' + oth + '</div>' : '') + '</li>';
+    var sim = v.sim ? '<div class="sim"><b>Similar for less:</b> ' + esc(pname(v.sim.x.p)) + ' at ' + esc(v.sim.s.name) + ', ' + money(v.sim.price) + ' (' + v.per(v.sim.unit) + ')' + (v.sim.save > 0.005 ? '. You’d save about ' + money(v.sim.save) + '.' : '.') + '</div>' : '';
+    return '<li class="row"><div><h3>' + esc(v.name) + '</h3><span class="amt">' + esc(v.amt) + (l.q > 1 ? ' × ' + l.q : '') + '</span>' +
+      '<div class="qty"><button type="button" data-q="' + i + '" data-d="-1" aria-label="Fewer">−</button><span>' + l.q + '</span><button type="button" data-q="' + i + '" data-d="1" aria-label="More">+</button><button type="button" class="rm brandb" data-pick="' + i + '">' + (v.cat || l.pref === 'any' ? 'Choose brand' : 'Change') + '</button><button type="button" class="rm" data-rm="' + i + '">Remove</button></div></div>' +
+      tag + (oth ? '<div class="others">' + oth + '</div>' : '') + sim + '</li>';
   }).join('') || '<li class="sub">Your list is empty. Add an item above.</li>';
 
   var keys = state.stores.map(function (s) { return s.k; });
@@ -187,11 +349,10 @@ function render() {
 
   var split = 0, tot = {}, counted = 0;
   state.stores.forEach(function (s) { tot[s.k] = { sum: 0, miss: 0 }; });
-  state.list.forEach(function (l) {
-    var it = byId[l.id]; if (!it) return;
-    var of = offers(it); if (!of.length) return;
-    counted++; split += of[0].unit * it.std * l.q;
-    state.stores.forEach(function (s) { var o = of.filter(function (x) { return x.s.k === s.k; })[0]; if (o) tot[s.k].sum += o.unit * it.std * l.q; else tot[s.k].miss++; });
+  state.list.forEach(function (l, i) {
+    var v = views[i], of = v.of; if (!of.length) return;
+    counted++; split += of[0].unit * v.ref * l.q;
+    state.stores.forEach(function (s) { var o = of.filter(function (x) { return x.s.k === s.k; })[0]; if (o) tot[s.k].sum += o.unit * v.ref * l.q; else tot[s.k].miss++; });
   });
   var full = state.stores.filter(function (s) { return !tot[s.k].miss; });
   var bestStore = full.sort(function (a, b) { return tot[a.k].sum - tot[b.k].sum; })[0];
@@ -222,6 +383,7 @@ document.addEventListener('click', function (e) {
   if (t.dataset.add) { state.list.push({ id: t.dataset.add, q: 1 }); render(); }
   else if (t.dataset.q) { var l = state.list[+t.dataset.q]; l.q = Math.max(1, l.q + (+t.dataset.d)); render(); }
   else if (t.dataset.rm) { state.list.splice(+t.dataset.rm, 1); render(); }
+  else if (t.dataset.pick) { pickerForRow(+t.dataset.pick); }
   else if (t.dataset.store) {
     var k = t.dataset.store, on = state.stores.some(function (s) { return s.k === k; });
     if (on) state.stores = state.stores.filter(function (s) { return s.k !== k; });
@@ -236,13 +398,7 @@ document.addEventListener('click', function (e) {
 $('add').addEventListener('submit', function (e) {
   e.preventDefault();
   var v = $('item').value.trim(); if (!v) return;
-  var m = CAT.filter(function (c) { return c.name.toLowerCase() === v.toLowerCase() || c.id === v.toLowerCase(); })[0];
-  if (m) state.list.push({ id: m.id, q: 1 });
-  else {
-    state.list.push({ id: 'x' + Date.now(), name: v, q: 1 });
-    if (CFG.api) fetch(CFG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'request', name: v, zip: state.zip }) }).catch(function () {});
-  }
-  $('item').value = ''; render();
+  $('item').value = ''; pickerForText(v);
 });
 $('locForm').addEventListener('submit', function (e) {
   e.preventDefault();
@@ -306,6 +462,168 @@ $('send').addEventListener('click', function () {
     .catch(function () { $('dlgMsg').textContent = 'That didn\u2019t go through. Check your connection and try again.'; $('send').disabled = false; });
 });
 
+// ---- brand picker ----
+var pk = null, pkDlg = $('pick');
+function showDlg(d) { try { d.showModal(); } catch (err) { d.setAttribute('open', ''); } }
+function openPicker(o) {
+  pk = o; pk.q = pk.q || 1; pk.filter = ''; pk.results = pk.results || null;
+  $('pkMsg').textContent = '';
+  pkRender(); showDlg(pkDlg);
+  if (pk.pref === 'mine') pkLoad();
+}
+function pkVar() { return pk.vars && pk.v >= 0 ? pk.vars[pk.v] : null; }
+function pkTerm() { var v = pkVar(); return v ? v.t : (pk.term || pk.name.toLowerCase()); }
+function pkMust() { var v = pkVar(); return v ? v.m : (pk.must || mustWords(pk.name)); }
+function pkLoad() {
+  pk.loading = true; pkRender();
+  var me = pk;
+  searchFor(pkTerm(), pk.mine && pk.mine.id || '', function (p) { if (pk !== me) return; pk.results = p || []; pk.loading = false; pkRender(); });
+}
+function cheapest(p) {
+  var b = 0; state.stores.forEach(function (s) { var v = p.at && p.at[s.k]; if (v > 0 && (!b || v < b)) b = v; }); return b;
+}
+function pkRender() {
+  $('pick-h').textContent = pk.title || cap(pk.name);
+  var h = '';
+  if (pk.vars) h += '<p class="pkl">What kind?</p><div class="chips">' + pk.vars.map(function (v, i) { return '<button type="button" class="chip" data-pv="' + i + '" aria-pressed="' + (i === pk.v) + '">' + esc(v.l) + '</button>'; }).join('') + '</div>';
+  h += '<p class="pkl">Which brand?</p><div class="opts">' + [['any', 'Any brand', 'The cheapest one at your stores'], ['store', 'Store brand', 'The store’s own label, usually the best deal'], ['mine', 'My brand', 'The exact one you always buy']].map(function (o) {
+    return '<button type="button" class="opt" data-pp="' + o[0] + '" aria-pressed="' + (pk.pref === o[0]) + '"><b>' + o[1] + '</b><small>' + o[2] + '</small></button>';
+  }).join('') + '</div>';
+  if (pk.pref === 'mine') {
+    if (pk.mine) h += '<p class="pkl">Your pick</p><div class="prod" aria-pressed="true">' + (pk.mine.img ? '<img src="' + esc(pk.mine.img) + '" alt="">' : '<span class="ph"></span>') + '<span><b>' + esc(clean(pk.mine.b) || 'Your item') + '</b><small>' + esc(clean(pk.mine.d) + (pk.mine.s ? ', ' + pk.mine.s : '')) + '</small></span><em></em></div>';
+    h += '<p class="pkl">' + (pk.mine ? 'Or choose another' : 'Find yours') + '</p><input id="pkFilter" class="pfilter" placeholder="Type a brand, like Fairlife" value="' + esc(pk.filter) + '" autocomplete="off" aria-label="Filter by brand"><div id="pkList" class="plist">' + pkList() + '</div>';
+    h += '<button type="button" class="linkbtn" data-scanpk="1">Scan its barcode instead</button>';
+  }
+  $('pkBody').innerHTML = h;
+}
+function pkList() {
+  if (!CFG.api && !DEMO) return '<p class="status">Brand search opens soon.</p>';
+  if (pk.loading || !pk.results) return '<p class="status">Looking at the shelves…</p>';
+  var m = matches({ must: pkMust(), mine: null }, pk.results).list, f = pk.filter.toLowerCase();
+  if (f) m = m.filter(function (x) { return (x.p.b + ' ' + x.p.d).toLowerCase().indexOf(f) > -1; });
+  m.sort(function (a, b) { return clean(a.p.b).localeCompare(clean(b.p.b)) || a.n.q - b.n.q; });
+  if (!m.length) return '<p class="status">' + (f ? 'No match for “' + esc(pk.filter) + '”. Try fewer letters, or scan its barcode.' : 'Nothing found on the shelves for this. Try a simpler name, or scan its barcode.') + '</p>';
+  return m.slice(0, 40).map(function (x) {
+    var p = x.p, c = cheapest(p), on = pk.mine && pk.mine.id === p.id;
+    return '<button type="button" class="prod" data-prod="' + esc(p.id) + '" aria-pressed="' + !!on + '">' + (p.img ? '<img src="' + esc(p.img) + '" alt="" loading="lazy">' : '<span class="ph"></span>') + '<span><b>' + esc(clean(p.b) || 'Brand') + '</b><small>' + esc(pname(p)) + '</small></span><em>' + (c ? money(c) : '') + '</em></button>';
+  }).join('');
+}
+pkDlg.addEventListener('click', function (e) {
+  var t = e.target.closest('button'); if (!t || !pk) return;
+  if (t.dataset.pv) { var i = +t.dataset.pv; pk.v = pk.v === i ? -1 : i; pk.mine = null; pk.results = null; if (pk.pref === 'mine') pkLoad(); else pkRender(); }
+  else if (t.dataset.pp) { pk.pref = t.dataset.pp; $('pkMsg').textContent = ''; if (pk.pref === 'mine' && !pk.results) pkLoad(); else pkRender(); }
+  else if (t.dataset.prod) {
+    var p = (pk.results || []).filter(function (x) { return x.id === t.dataset.prod; })[0];
+    if (p) { pk.mine = { id: p.id, b: p.b, d: p.d, s: p.s, w: p.w, img: p.img }; $('pkMsg').textContent = ''; pkRender(); }
+  }
+  else if (t.dataset.scanpk) { scanFor = pk.idx; pkDlg.close(); openScan(); }
+});
+pkDlg.addEventListener('input', function (e) {
+  if (e.target.id !== 'pkFilter') return;
+  pk.filter = e.target.value; $('pkList').innerHTML = pkList();
+});
+$('pkClose').addEventListener('click', function () { pkDlg.close(); });
+pkDlg.addEventListener('close', function () { pk = null; });
+$('pkAdd').addEventListener('click', function () {
+  if (!pk) return;
+  if (pk.pref === 'mine' && !pk.mine) { $('pkMsg').textContent = 'Tap your brand in the list first, or scan its barcode.'; return; }
+  var v = pkVar(), c = v ? v.c : (pk.vars ? '' : pk.c), item;
+  if (pk.pref === 'any' && c && byId[c]) item = { id: c, q: pk.q };
+  else item = { id: 's' + Date.now().toString(36), name: pk.pref === 'mine' && pk.mine ? cap(clean(pk.mine.d)) : v ? cap(v.t) : cap(pk.name), term: pkTerm(), must: pkMust(), pref: pk.pref, mine: pk.pref === 'mine' ? pk.mine : null, q: pk.q, c: c };
+  if (pk.idx >= 0 && state.list[pk.idx]) state.list[pk.idx] = item; else state.list.push(item);
+  if (pk.idx < 0 && pk.typed && !c && CFG.api) fetch(CFG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'request', name: pk.typed, zip: state.zip }) }).catch(function () {});
+  pkDlg.close(); render();
+});
+function pickerForRow(i) {
+  var l = state.list[i], it = byId[l.id];
+  if (it && !l.term) {
+    var grp = null, vi = -1;
+    Object.keys(VARIANTS).forEach(function (k) { VARIANTS[k].forEach(function (v, j) { if (v.c === it.id) { grp = VARIANTS[k]; vi = j; } }); });
+    openPicker({ idx: i, name: it.name, vars: grp, v: vi, pref: 'any', term: it.term, must: [it.key], c: it.id, q: l.q });
+  } else {
+    openPicker({ idx: i, name: l.name, title: l.name, vars: null, v: -1, pref: l.pref || 'any', term: l.term || String(l.name || '').toLowerCase(), must: l.must || mustWords(l.name), mine: l.mine, c: l.c, q: l.q });
+  }
+}
+function pickerForText(text) {
+  var exact = CAT.filter(function (c) { return c.name.toLowerCase() === text.toLowerCase(); })[0];
+  if (exact) {
+    var grp = null, vi = -1;
+    Object.keys(VARIANTS).forEach(function (k) { VARIANTS[k].forEach(function (v, j) { if (v.c === exact.id) { grp = VARIANTS[k]; vi = j; } }); });
+    return openPicker({ idx: -1, name: exact.name, vars: grp, v: vi, pref: 'any', term: exact.term, must: [exact.key], c: exact.id, typed: text });
+  }
+  var vv = variantsFor(text);
+  openPicker({ idx: -1, name: text, vars: vv && vv.vars, v: vv ? vv.v : -1, pref: 'any', typed: text });
+}
+
+// ---- barcode scanner ----
+var scanDlg = $('scan'), qr = null, scanFor = -1, scanBusy = false;
+function loadQr() {
+  if (window.Html5Qrcode) return Promise.resolve();
+  return new Promise(function (ok, no) {
+    var s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
+    s.onload = function () { if (!window.Html5Qrcode && window.__Html5QrcodeLibrary__) { window.Html5Qrcode = __Html5QrcodeLibrary__.Html5Qrcode; window.Html5QrcodeSupportedFormats = __Html5QrcodeLibrary__.Html5QrcodeSupportedFormats; } ok(); };
+    s.onerror = no; document.head.appendChild(s);
+  });
+}
+function qrOpts() {
+  var F = window.Html5QrcodeSupportedFormats, o = { verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } };
+  if (F) o.formatsToSupport = [F.UPC_A, F.UPC_E, F.EAN_13, F.EAN_8];
+  return o;
+}
+function scanMsg(t) { $('scanMsg').textContent = t; }
+function openScan() {
+  scanBusy = false; scanMsg('Starting the camera…'); showDlg(scanDlg);
+  loadQr().then(function () {
+    if (!scanDlg.open) return;
+    qr = new Html5Qrcode('reader', qrOpts());
+    return qr.start({ facingMode: 'environment' }, { fps: 10, qrbox: function (w, h) { return { width: Math.floor(Math.min(300, w * 0.85)), height: Math.floor(Math.min(150, h * 0.6)) }; } }, onCode, function () {})
+      .then(function () { scanMsg('Line the barcode up inside the box and hold still.'); })
+      .catch(function () { qr = null; scanMsg('The camera is off or blocked. Tap “Take a photo instead”.'); });
+  }).catch(function () { scanMsg('The scanner didn’t load. Check your connection and try again.'); });
+}
+function stopCam() {
+  var q = qr; qr = null;
+  if (q) { try { q.stop().then(function () { q.clear(); }).catch(function () {}); } catch (e) {} }
+}
+function onCode(text) { if (scanBusy) return; scanBusy = true; stopCam(); lookupCode(String(text || '').replace(/\D/g, '')); }
+$('scanPhoto').addEventListener('change', function (e) {
+  var f = e.target.files && e.target.files[0]; if (!f) return;
+  stopCam(); scanMsg('Reading the photo…');
+  loadQr().then(function () { return new Html5Qrcode('reader', qrOpts()).scanFile(f, false); })
+    .then(function (code) { e.target.value = ''; onCode(code); })
+    .catch(function () { e.target.value = ''; scanMsg('Couldn’t find a barcode in that photo. Try again closer, in good light.'); });
+});
+function termFrom(name, brand) {
+  var s = clean(name).replace(new RegExp('^' + String(brand || '').replace(/[^\w ]/g, '').trim() + '\\s*', 'i'), '');
+  return s.replace(/\b\d+(\.\d+)?\s*(fl oz|oz|lb|ct|gal|qt|ml|l|pk)\b/gi, '').replace(/\s+/g, ' ').trim().toLowerCase() || clean(name).toLowerCase();
+}
+function lookupCode(code) {
+  if (code.length < 8) { scanBusy = false; scanMsg('That didn’t read clearly. Try again.'); return; }
+  scanMsg('Got it (' + code + '). Looking it up…');
+  var idx = scanFor; scanFor = -1;
+  var go = function (j) {
+    if (j && j.found === 'kroger' && j.products && j.products.length) {
+      var p = j.products[0], term = termFrom(p.d, p.b);
+      scanDlg.close();
+      openPicker({ idx: idx, name: term, title: cap(clean(p.d)), vars: null, v: -1, pref: 'mine', term: term, must: mustWords(term).slice(-1), mine: { id: p.id, b: p.b, d: p.d, s: p.s, w: p.w, img: p.img }, fromScan: true });
+    } else if (j && j.found === 'off') {
+      var term2 = termFrom(j.name, j.brand);
+      scanDlg.close();
+      openPicker({ idx: idx, name: term2, title: cap(clean(j.name)), vars: null, v: -1, pref: 'mine', term: term2, must: mustWords(term2).slice(-1), mine: { id: '', b: j.brand || '', d: j.name, s: j.size || '' }, fromScan: true });
+    } else {
+      scanBusy = false;
+      scanMsg(j && j.ok ? 'We don’t know that barcode yet. Close this and type the item’s name instead.' : 'That didn’t go through. Check your connection and try again.');
+    }
+  };
+  if (DEMO) { var dp = demoProducts('sample item')[0]; return go({ ok: true, found: 'kroger', products: [dp] }); }
+  if (!CFG.api) { scanMsg('Barcode lookup opens soon.'); return; }
+  fetch(CFG.api + '?action=upc&code=' + code + '&stores=' + encodeURIComponent(JSON.stringify(storePayload())))
+    .then(function (r) { return r.json(); }).then(go).catch(function () { go(null); });
+}
+$('scanBtn').addEventListener('click', function () { scanFor = -1; openScan(); });
+$('scanClose').addEventListener('click', function () { scanDlg.close(); });
+scanDlg.addEventListener('close', stopCam);
+
 // ---- saver points ----
 var BADGES = [['First photo', function (m) { return m.photos >= 1; }], ['Flyer finder', function (m) { return m.flyers >= 1; }], ['Store pioneer', function (m) { return m.pioneer >= 1; }], ['Regular', function (m) { return m.photos >= 5; }], ['Super saver', function (m) { return m.photos >= 25; }], ['Price champ', function (m) { return m.prices >= 200; }]];
 function showMe(m) {
@@ -333,6 +651,9 @@ $('nickForm').addEventListener('submit', function (e) {
 });
 
 // ---- start ----
+state.list.forEach(function (l) { // older lists: typed items become live shelf searches
+  if (!byId[l.id] && !l.term && l.name) { l.term = l.name.toLowerCase(); l.must = mustWords(l.name); l.pref = 'any'; }
+});
 if (state.zip) $('zip').value = state.zip;
 if (DEMO && !state.here) { state.zip = '30024'; $('zip').value = '30024'; }
 render();

@@ -6,6 +6,8 @@
  *  - Serves prices to the website (doGet ?action=prices).
  *  - Saves shopper receipt/flyer photos to Drive and logs them (doPost action=receipt).
  *  - Logs requests for items GrocerySmart doesn't carry yet (doPost action=request).
+ *  - Searches Kroger's shelves for any item and brand a shopper picks (doGet ?action=search).
+ *  - Looks up a scanned barcode (doGet ?action=upc), with Open Food Facts as a backup.
  *  - Every morning, refreshes Kroger-family prices from Kroger's public API for the
  *    stores shoppers have actually picked (refreshKroger).
  *
@@ -85,6 +87,8 @@ function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.action === 'me') return json_(me_(String(p.id || '')));
   if (p.action === 'leaders') return json_({ ok: true, leaders: leaders_() });
+  if (p.action === 'search') return json_(search_(p));
+  if (p.action === 'upc') return json_(upc_(p));
   if (p.action !== 'prices') return json_({ ok: true, service: 'GrocerySmart' });
   var stores = [];
   try { stores = JSON.parse(p.stores || '[]').slice(0, 5); } catch (err) { return json_({ ok: false, error: 'bad stores' }); }
@@ -320,4 +324,111 @@ function rerunKroger() {
   var data = rows_('Prices'), keep = data.filter(function (r) { return r[4] !== 'kroger'; });
   if (data.length) { priceSh.getRange(2, 1, data.length, 7).clearContent(); if (keep.length) priceSh.getRange(2, 1, keep.length, 7).setValues(keep); }
   refreshKroger();
+}
+
+// ---------- brand search and barcodes ----------
+// Finds the Kroger location id for each Kroger-family store a shopper picked (saved in Stores col F).
+function krogerLocs_(stores, tok) {
+  var sh = ss_().getSheetByName('Stores'), rows = rows_('Stores'), index = {}, out = [];
+  rows.forEach(function (r, i) { index[String(r[0])] = { row: i + 2, loc: r[5] }; });
+  stores.forEach(function (s) {
+    if (!s || s.c !== 'kroger' || !s.k) return;
+    var hit = index[String(s.k)], loc = hit && hit.loc ? ('00000000' + hit.loc).slice(-8) : '';
+    if (!loc && s.lat && s.lon) {
+      var lj = krogerGet_('locations?filter.latLong.near=' + (+s.lat) + ',' + (+s.lon) + '&filter.radiusInMiles=1&filter.limit=1', tok);
+      loc = (lj && lj.data && lj.data[0] && lj.data[0].locationId) || '';
+      if (loc && hit) sh.getRange(hit.row, 6).setValue("'" + loc);
+    }
+    if (loc) out.push({ k: String(s.k), loc: loc });
+  });
+  return out;
+}
+
+// Searches each picked Kroger store for a term (and/or exact product ids) and merges the results:
+// [{id, b: brand, d: description, s: size, w: soldBy, img, at: {storeKey: price now}, reg: {storeKey: regular price}}]
+// Each store+search is cached for 6 hours so repeat searches don't use up Kroger's daily limit.
+function search_(p) {
+  var term = String(p.q || '').replace(/[^\w %&'.\/-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  var ids = String(p.ids || '').split(',').filter(function (x) { return /^\d{8,14}$/.test(x); }).slice(0, 10);
+  if (!term && !ids.length) return { ok: false, error: 'empty' };
+  var stores = []; try { stores = JSON.parse(p.stores || '[]').slice(0, 5); } catch (e) {}
+  var tok; try { tok = krogerToken_(); } catch (e) { return { ok: false, error: 'kroger' }; }
+  var locs = krogerLocs_(stores, tok); if (!locs.length) locs = [{ k: '', loc: '' }];
+  var cache = CacheService.getScriptCache(), jobs = [];
+  locs.forEach(function (L) {
+    var at = L.loc ? '&filter.locationId=' + L.loc : '';
+    if (term) jobs.push({ L: L, path: 'products?filter.term=' + encodeURIComponent(term) + '&filter.limit=50' + at });
+    if (ids.length) jobs.push({ L: L, path: 'products?filter.productId=' + ids.join(',') + at });
+  });
+  var need = jobs.filter(function (j) { j.key = 'kp_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, j.path)); j.data = cache.get(j.key); return !j.data; });
+  if (need.length) {
+    var res = UrlFetchApp.fetchAll(need.map(function (j) { return { url: 'https://api.kroger.com/v1/' + j.path, headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' }, muteHttpExceptions: true }; }));
+    res.forEach(function (r, i) {
+      if (r.getResponseCode() !== 200) { need[i].data = '[]'; return; }
+      var slim = (JSON.parse(r.getContentText()).data || []).map(function (prod) {
+        var it = (prod.items || [])[0] || {}, pr = it.price || {}, img = '';
+        (prod.images || []).forEach(function (im) { if (!img || im.perspective === 'front') (im.sizes || []).forEach(function (z) { if (z.size === 'thumbnail') img = z.url; }); });
+        return [prod.productId, prod.brand || '', prod.description || '', it.size || '', it.soldBy || '', img, +pr.promo || 0, +pr.regular || 0];
+      });
+      need[i].data = JSON.stringify(slim);
+      try { cache.put(need[i].key, need[i].data, 6 * 3600); } catch (e) {}
+    });
+  }
+  var byId = {}, list = [];
+  jobs.forEach(function (j) {
+    JSON.parse(j.data || '[]').forEach(function (x) {
+      var o = byId[x[0]];
+      if (!o) { o = byId[x[0]] = { id: x[0], b: x[1], d: x[2], s: x[3], w: x[4], img: x[5], at: {}, reg: {} }; list.push(o); }
+      var now = x[6] > 0 ? x[6] : x[7];
+      if (j.L.k && now > 0) { o.at[j.L.k] = now; o.reg[j.L.k] = x[7]; }
+    });
+  });
+  return { ok: true, stores: locs.map(function (L) { return L.k; }).filter(String), products: list.slice(0, 80) };
+}
+
+// Kroger product ids are the barcode without its last (check) digit, padded to 13 digits.
+function krogerIds_(code) {
+  code = String(code || '').replace(/\D/g, '');
+  if (code.length === 8 && /^[01]/.test(code)) code = upcE_(code);
+  if (code.length < 8 || code.length > 14) return [];
+  var pad = function (x) { return ('0000000000000' + x).slice(-13); };
+  var a = pad(code.slice(0, -1)), b = pad(code);
+  return a === b ? [a] : [a, b];
+}
+// Expands a short UPC-E barcode to the full 12-digit UPC-A.
+function upcE_(e) {
+  var n = e[0], d = e.slice(1, 7), c = e[7], last = d[5], mid;
+  if (last <= '2') mid = d[0] + d[1] + last + '0000' + d[2] + d[3] + d[4];
+  else if (last === '3') mid = d[0] + d[1] + d[2] + '00000' + d[3] + d[4];
+  else if (last === '4') mid = d[0] + d[1] + d[2] + d[3] + '00000' + d[4];
+  else mid = d.slice(0, 5) + '0000' + last;
+  return n + mid + c;
+}
+
+// A scanned barcode: Kroger first (with prices at the shopper's stores), then Open Food Facts for the name.
+function upc_(p) {
+  var code = String(p.code || '').replace(/\D/g, '').slice(0, 14);
+  var ids = krogerIds_(code); if (!ids.length) return { ok: false, error: 'code' };
+  var r = search_({ ids: ids.join(','), stores: p.stores });
+  if (r.ok && r.products.length) return { ok: true, found: 'kroger', products: r.products };
+  try {
+    var res = UrlFetchApp.fetch('https://world.openfoodfacts.org/api/v2/product/' + code + '.json?fields=product_name,brands,quantity', { muteHttpExceptions: true, headers: { 'User-Agent': 'GrocerySmart/1.0 (grocerysmart.help@gmail.com)' } });
+    if (res.getResponseCode() === 200) {
+      var j = JSON.parse(res.getContentText()), pr = j && j.product;
+      if (pr && pr.product_name) return { ok: true, found: 'off', name: String(pr.product_name).slice(0, 80), brand: String(pr.brands || '').split(',')[0].trim().slice(0, 40), size: String(pr.quantity || '').slice(0, 30) };
+    }
+  } catch (e) {}
+  return { ok: true, found: '' };
+}
+
+// Editor test: logs a sample search and a sample barcode (Kroger 2% milk) at the newest Kroger store.
+function testSearch() {
+  var st = rows_('Stores').filter(function (r) { return r[1] === 'kroger' && r[3]; })[0];
+  var stores = JSON.stringify([{ k: String(st[0]), c: 'kroger', n: st[2], lat: st[3], lon: st[4] }]);
+  var s = search_({ q: 'taco seasoning', stores: stores });
+  Logger.log('search ok=' + s.ok + ' products=' + (s.products || []).length + ' first=' + JSON.stringify((s.products || []).slice(0, 3)));
+  var u = upc_({ code: '011110417006', stores: stores });
+  Logger.log('upc ' + JSON.stringify(u).slice(0, 600));
+  var o = upc_({ code: '078742370804', stores: stores });
+  Logger.log('upc2 ' + JSON.stringify(o).slice(0, 400));
 }
