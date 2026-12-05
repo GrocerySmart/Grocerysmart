@@ -699,7 +699,7 @@ function buildTrip(views) {
   var keep = state.keepStops || {};
   order.forEach(function (k, gi) {
     var g = groups[k];
-    if (gi === 0 || order.length < 2 || priced < 4 || keep[k]) return;
+    if (gi === 0 || order.length < 2 || priced < 3 || keep[k]) return;
     if (g.items.length > Math.max(1, Math.round(priced * 0.2))) return;
     var moves = [], extra = 0;
     g.items.forEach(function (it) {
@@ -730,6 +730,13 @@ function renderTrip(views) {
     return '<li class="' + (l.got ? 'got' : '') + '"><label><input type="checkbox" data-got="' + i + '"' + (l.got ? ' checked' : '') + '><span>' + esc(v.name) + (l.q > 1 ? ' × ' + l.q : '') + '</span></label></li>';
   }).join('') + '</ul></div>';
   $('trip').innerHTML = h;
+  var tips = t.order.filter(function (k) { return t.groups[k].skip; }).map(function (k) {
+    var g = t.groups[k], names = g.items.map(function (it) { return views[it.i].name; }).join(', ');
+    return '<div class="skip"><p><b>' + esc(g.s.name) + '</b> only has ' + (g.items.length === 1 ? '1 of your items' : g.items.length + ' of your items') + ' (' + esc(names) + '). Get ' + (g.items.length === 1 ? 'it' : 'them') + ' at <b>' + esc(g.skip.to) + '</b> ' +
+      (g.skip.extra > 0.005 ? 'for just ' + money(g.skip.extra) + ' more' : g.skip.extra < -0.005 ? 'for ' + money(-g.skip.extra) + ' less' : 'for the same price') + ', and skip a trip.</p><button type="button" class="btn" data-skip="' + esc(k) + '">Skip this stop</button><button type="button" class="btn alt" data-keep="' + esc(k) + '">Keep it</button></div>';
+  }).join('');
+  $('skipTips').innerHTML = tips;
+  $('planLine').innerHTML = t.order.length ? '<b>Your trip:</b> ' + t.order.length + (t.order.length === 1 ? ' stop' : ' stops') + ' (' + t.order.map(function (k) { return esc(t.groups[k].s.name); }).join(', ') + ') · ' + money(total) : '';
   $('tripSum').textContent = t.order.length + (t.order.length === 1 ? ' stop' : ' stops') + ' · about ' + money(total) + (saved > 0.005 ? ' · you save about ' + money(saved) + '.' : '.');
 }
 function tripText() {

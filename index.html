@@ -155,6 +155,9 @@ dialog{max-height:92vh;overflow-y:auto}
 .tripacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .tripacts .btn{min-height:40px;font-size:14px}
 @media print{.top,.side,footer,.snap,#listCard,.tripacts,.skip,.tl select,dialog{display:none!important}.wrap{display:block;padding:0}.card{border:0}}
+.planline{margin:14px 0 0;font-size:15px}
+.planline:empty{display:none}
+#skipTips .skip{margin-top:10px}
 .saveshere{margin:-2px 0 6px;font-size:14px;font-weight:600;color:var(--green)}
 .svgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:4px 0 10px}
 .svgrid div{background:var(--bg);border-radius:12px;padding:10px}
@@ -226,6 +229,8 @@ footer a{color:inherit}
       <div id="big" class="big"></div>
       <p id="saveLine" class="sub" style="margin:0"></p>
       <div id="bars" class="bars"></div>
+      <p id="planLine" class="planline"></p>
+      <div id="skipTips"></div>
       <p class="fine">Totals compare the same amount of each item at every store, so bulk sizes count fairly.</p>
     </section>
     <section class="card" id="savingsCard">
@@ -299,6 +304,6 @@ footer a{color:inherit}
 
 <script src="config.js?v=7"></script>
 <script src="catalog.js?v=8"></script>
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>
