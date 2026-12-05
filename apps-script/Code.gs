@@ -192,12 +192,12 @@ function refreshKroger() {
   var cat = CATALOG;
   for (var i = 0; i < stores.length; i++) {
     if (Date.now() - started > 4.5 * 60 * 1000) break; // finish the rest on the next run
-    var st = stores[i], loc = st.r[5];
+    var st = stores[i], loc = st.r[5] ? ('00000000' + st.r[5]).slice(-8) : ''; // sheet drops the leading zero
     if (!loc) {
       var lj = krogerGet_('locations?filter.latLong.near=' + st.r[3] + ',' + st.r[4] + '&filter.radiusInMiles=1&filter.limit=1', tok);
       loc = lj && lj.data && lj.data[0] && lj.data[0].locationId;
       if (!loc) { storeSh.getRange(st.row, 8).setValue(new Date()); continue; }
-      storeSh.getRange(st.row, 6).setValue(loc);
+      storeSh.getRange(st.row, 6).setValue("'" + loc);
     }
     var reqs = cat.map(function (c) {
       return { url: 'https://api.kroger.com/v1/products?filter.term=' + encodeURIComponent(c[4]) + '&filter.locationId=' + loc + '&filter.limit=20',
