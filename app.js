@@ -147,12 +147,12 @@ function matches(l, prods) {
 function priceAt(x, s) { return (x.p.at && x.p.at[s.k]) || 0; }
 function bestAt(pool, s, t) {
   var b = null;
-  pool.forEach(function (x) { var pr = priceAt(x, s); if (pr > 0 && (!b || pr / x.n.q < b.unit)) b = { s: s, unit: pr / x.n.q, price: pr, x: x, src: 'kroger', t: t }; });
+  pool.forEach(function (x) { var pr = priceAt(x, s); if (pr > 0 && (!b || pr / x.n.q < b.unit)) b = { s: s, unit: pr / x.n.q, price: pr, x: x, src: 'kroger', t: t, regUnit: ((x.p.reg && x.p.reg[s.k]) || pr) / x.n.q }; });
   return b;
 }
 function closestAt(pool, s, ref, t) {
   var b = null, gap = 1e9;
-  pool.forEach(function (x) { var pr = priceAt(x, s), d = Math.abs(Math.log(x.n.q / ref)); if (pr > 0 && d < gap) { gap = d; b = { s: s, unit: pr / x.n.q, price: pr, x: x, src: 'kroger', t: t }; } });
+  pool.forEach(function (x) { var pr = priceAt(x, s), d = Math.abs(Math.log(x.n.q / ref)); if (pr > 0 && d < gap) { gap = d; b = { s: s, unit: pr / x.n.q, price: pr, x: x, src: 'kroger', t: t, regUnit: ((x.p.reg && x.p.reg[s.k]) || pr) / x.n.q }; } });
   return b;
 }
 // Everything the list row and the totals need for one item.
@@ -160,7 +160,7 @@ function view(l) {
   var it = byId[l.id];
   if (it && !l.term) {
     return { cat: true, name: it.name, amt: it.amt, ref: it.std, per: function (u) { return unitTxt(u, it.unit); },
-      of: offers(it).map(function (o) { return { s: o.s, unit: o.unit, price: o.unit * it.std, src: o.src, t: o.t }; }) };
+      of: offers(it).map(function (o) { return { s: o.s, unit: o.unit, price: o.unit * it.std, src: o.src, t: o.t, regUnit: o.unit }; }) };
   }
   var amt = l.pref === 'mine' && l.mine ? 'Your brand: ' + clean(l.mine.b || l.mine.d) + (l.mine.s ? ', ' + l.mine.s : '') : l.pref === 'store' ? 'Store brand' : 'Any brand, cheapest';
   var ids = l.mine && l.mine.id ? l.mine.id : '', f = found[fkey(l.term, ids)];
@@ -641,6 +641,12 @@ scanDlg.addEventListener('close', stopCam);
 // Each item goes to its cheapest store unless the shopper moved it (l.at).
 // A "small stop" (about a fifth of the list or less) gets an offer to skip it.
 function costAt(v, l, o) { return v.cat ? o.unit * v.ref * l.q : o.price * l.q; }
+// Savings = the usual shelf price (average regular price at your stores that carry it) minus what you pay.
+function savedAt(v, l, o) {
+  var qty = v.cat ? v.ref : o.x.n.q, regs = v.of.map(function (x) { return x.regUnit || x.unit; });
+  var base = regs.reduce(function (a, b) { return a + b; }, 0) / regs.length * qty * l.q;
+  return Math.max(0, base - costAt(v, l, o));
+}
 function buildTrip(views) {
   var groups = {}, order = [], loose = [], priced = 0;
   views.forEach(function (v, i) {
@@ -648,9 +654,10 @@ function buildTrip(views) {
     if (!v.of.length) { loose.push(i); return; }
     priced++;
     var o = (l.at && v.of.filter(function (x) { return x.s.k === l.at; })[0]) || v.of[0];
-    if (!groups[o.s.k]) { groups[o.s.k] = { s: o.s, items: [], sum: 0 }; order.push(o.s.k); }
-    groups[o.s.k].items.push({ i: i, o: o, cost: costAt(v, l, o) });
-    groups[o.s.k].sum += costAt(v, l, o);
+    if (!groups[o.s.k]) { groups[o.s.k] = { s: o.s, items: [], sum: 0, saved: 0 }; order.push(o.s.k); }
+    var sv = savedAt(v, l, o);
+    groups[o.s.k].items.push({ i: i, o: o, cost: costAt(v, l, o), saved: sv });
+    groups[o.s.k].sum += costAt(v, l, o); groups[o.s.k].saved += sv;
   });
   order.sort(function (a, b) { return groups[b].items.length - groups[a].items.length || groups[b].sum - groups[a].sum; });
   var keep = state.keepStops || {};
@@ -669,11 +676,11 @@ function buildTrip(views) {
   return { groups: groups, order: order, loose: loose };
 }
 function renderTrip(views) {
-  var t = buildTrip(views), h = '', total = 0;
+  var t = buildTrip(views), h = '', total = 0, saved = 0;
   if (!t.order.length) { $('trip').innerHTML = '<p class="status">' + (state.stores.length ? 'Your trip shows here once your list has prices.' : 'Pick your stores to plan your trip.') + '</p>'; $('tripSum').textContent = ''; return; }
   t.order.forEach(function (k) {
-    var g = t.groups[k]; total += g.sum;
-    h += '<div class="stop"><div class="stop-h"><b>' + esc(g.s.name) + '</b><span>' + g.items.length + (g.items.length === 1 ? ' item' : ' items') + ' · ' + money(g.sum) + '</span></div>';
+    var g = t.groups[k]; total += g.sum; saved += g.saved;
+    h += '<div class="stop"><div class="stop-h"><b>' + esc(g.s.name) + '</b><span>' + g.items.length + (g.items.length === 1 ? ' item' : ' items') + ' · ' + money(g.sum) + '</span></div>' + (g.saved > 0.005 ? '<p class="saveshere">You save ' + money(g.saved) + ' here</p>' : '');
     if (g.skip) h += '<div class="skip"><p>Only ' + g.items.length + (g.items.length === 1 ? ' item' : ' items') + ' here. Get ' + (g.items.length === 1 ? 'it' : 'them') + ' at ' + esc(g.skip.to) + ' instead ' + (g.skip.extra > 0.005 ? 'for ' + money(g.skip.extra) + ' more' : g.skip.extra < -0.005 ? 'and save ' + money(-g.skip.extra) : 'for the same price') + ', and skip this stop.</p><button type="button" class="btn" data-skip="' + esc(k) + '">Skip this stop</button><button type="button" class="btn alt" data-keep="' + esc(k) + '">Keep it</button></div>';
     h += '<ul class="tl">' + g.items.map(function (it) {
       var l = state.list[it.i], v = views[it.i];
@@ -687,7 +694,7 @@ function renderTrip(views) {
     return '<li class="' + (l.got ? 'got' : '') + '"><label><input type="checkbox" data-got="' + i + '"' + (l.got ? ' checked' : '') + '><span>' + esc(v.name) + (l.q > 1 ? ' × ' + l.q : '') + '</span></label></li>';
   }).join('') + '</ul></div>';
   $('trip').innerHTML = h;
-  $('tripSum').textContent = t.order.length + (t.order.length === 1 ? ' stop' : ' stops') + ' · about ' + money(total);
+  $('tripSum').textContent = t.order.length + (t.order.length === 1 ? ' stop' : ' stops') + ' · about ' + money(total) + (saved > 0.005 ? ' · you save about ' + money(saved) + '.' : '.');
 }
 function tripText() {
   var views = state.list.map(view), t = buildTrip(views), lines = ['My GrocerySmart list'];
@@ -711,6 +718,47 @@ $('tripShare').addEventListener('click', function () {
 });
 $('tripPrint').addEventListener('click', function () { window.print(); });
 $('tripClear').addEventListener('click', function () { state.list.forEach(function (l) { l.got = false; }); render(); });
+
+// ---- savings tracker (kept on this phone) ----
+var savedLog = [];
+try { savedLog = JSON.parse(localStorage.getItem('gs-saved') || '[]'); } catch (e) { savedLog = []; }
+function saveHistory() { try { localStorage.setItem('gs-saved', JSON.stringify(savedLog.slice(-500))); } catch (e) {} }
+function startOfWeek() { var d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - d.getDay()); return d; }
+function renderSavings() {
+  var now = new Date(), wk = startOfWeek(), mo = new Date(now.getFullYear(), now.getMonth(), 1), yr = new Date(now.getFullYear(), 0, 1);
+  var w = 0, m = 0, y = 0, trips = 0, byStore = {};
+  savedLog.forEach(function (h) {
+    var d = new Date(h.t); if (d < yr) return;
+    y += h.saved; trips++; if (d >= mo) m += h.saved; if (d >= wk) w += h.saved;
+    Object.keys(h.stores || {}).forEach(function (n) { byStore[n] = (byStore[n] || 0) + h.stores[n]; });
+  });
+  $('svWeek').textContent = money(w); $('svMonth').textContent = money(m); $('svYear').textContent = money(y);
+  var names = Object.keys(byStore).sort(function (a, b) { return byStore[b] - byStore[a]; });
+  $('svByH').hidden = !names.length;
+  $('svStores').innerHTML = names.length ? names.map(function (n) { return '<li>' + esc(n) + ' <b>' + money(byStore[n]) + '</b></li>'; }).join('') : '';
+  $('svNote').textContent = trips ? trips + (trips === 1 ? ' trip' : ' trips') + ' logged this year.' : 'Tap “Done shopping” after a trip to start counting.';
+}
+$('tripDone').addEventListener('click', function () {
+  var views = state.list.map(view), t = buildTrip(views), anyGot = state.list.some(function (l) { return l.got; });
+  var entry = { t: new Date().toISOString(), saved: 0, spent: 0, stores: {} };
+  t.order.forEach(function (k) {
+    var g = t.groups[k];
+    g.items.forEach(function (it) {
+      if (anyGot && !state.list[it.i].got) return;
+      entry.saved += it.saved; entry.spent += it.cost;
+      entry.stores[g.s.name] = (entry.stores[g.s.name] || 0) + it.saved;
+    });
+  });
+  if (!entry.spent) { $('tripMsg').textContent = 'Nothing with a price to log yet.'; return; }
+  entry.saved = Math.round(entry.saved * 100) / 100; entry.spent = Math.round(entry.spent * 100) / 100;
+  Object.keys(entry.stores).forEach(function (n) { entry.stores[n] = Math.round(entry.stores[n] * 100) / 100; });
+  savedLog.push(entry); saveHistory();
+  state.list.forEach(function (l) { l.got = false; });
+  render(); renderSavings();
+  $('tripMsg').innerHTML = 'Logged. You saved about ' + money(entry.saved) + ' on this trip. <button type="button" class="linkbtn" id="undoLog">Undo</button>';
+  $('undoLog').addEventListener('click', function () { savedLog.pop(); saveHistory(); renderSavings(); $('tripMsg').textContent = 'Removed that trip.'; });
+});
+renderSavings();
 
 // ---- saver points ----
 var BADGES = [['First photo', function (m) { return m.photos >= 1; }], ['Flyer finder', function (m) { return m.flyers >= 1; }], ['Store pioneer', function (m) { return m.pioneer >= 1; }], ['Regular', function (m) { return m.photos >= 5; }], ['Super saver', function (m) { return m.photos >= 25; }], ['Price champ', function (m) { return m.prices >= 200; }]];

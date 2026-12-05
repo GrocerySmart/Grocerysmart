@@ -154,6 +154,12 @@ dialog{max-height:92vh;overflow-y:auto}
 .tripacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .tripacts .btn{min-height:40px;font-size:14px}
 @media print{.top,.side,footer,.snap,#listCard,.tripacts,.skip,.tl select,dialog{display:none!important}.wrap{display:block;padding:0}.card{border:0}}
+.saveshere{margin:-2px 0 6px;font-size:14px;font-weight:600;color:var(--green)}
+.svgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:4px 0 10px}
+.svgrid div{background:var(--bg);border-radius:12px;padding:10px}
+.svgrid span{display:block;font-size:13px;color:var(--soft)}
+.svgrid b{display:block;font-size:clamp(17px,4.6vw,22px);font-weight:800;color:var(--green);font-variant-numeric:tabular-nums}
+.svstores{list-style:none;padding:0}
 footer{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px) 110px;font-size:13px;color:var(--soft)}
 footer a{color:inherit}
 @media (max-width:520px){.row{grid-template-columns:minmax(0,1fr)}.tag{text-align:left}.bar{grid-template-columns:6em minmax(0,1fr) auto}}
@@ -193,9 +199,9 @@ footer a{color:inherit}
   </section>
     <section class="card" id="tripCard" aria-labelledby="trip-h" style="margin-top:24px">
       <h2 id="trip-h">Your shopping trip</h2>
-      <p class="sub"><span id="tripSum"></span> Check items off as you shop. Want fewer stops? Move any item to another store.</p>
+      <p class="sub"><span id="tripSum"></span> Check items off as you shop, then tap “Done shopping” to add what you saved to your totals. Want fewer stops? Move any item to another store.</p>
       <div id="trip"></div>
-      <div class="tripacts"><button class="btn" type="button" id="tripShare">Share list</button><button class="btn alt" type="button" id="tripPrint">Print</button><button class="btn alt" type="button" id="tripClear">Uncheck all</button></div>
+      <div class="tripacts"><button class="btn" type="button" id="tripDone">Done shopping</button><button class="btn alt" type="button" id="tripShare">Share list</button><button class="btn alt" type="button" id="tripPrint">Print</button><button class="btn alt" type="button" id="tripClear">Uncheck all</button></div>
       <p id="tripMsg" class="fine" aria-live="polite"></p>
     </section>
   </div>
@@ -208,6 +214,14 @@ footer a{color:inherit}
       <p id="saveLine" class="sub" style="margin:0"></p>
       <div id="bars" class="bars"></div>
       <p class="fine">Totals compare the same amount of each item at every store, so bulk sizes count fairly.</p>
+    </section>
+    <section class="card" id="savingsCard">
+      <h2>Your savings</h2>
+      <p class="sub">Compared with the usual shelf price at your stores.</p>
+      <div class="svgrid"><div><span>This week</span><b id="svWeek">$0.00</b></div><div><span>This month</span><b id="svMonth">$0.00</b></div><div><span>This year</span><b id="svYear">$0.00</b></div></div>
+      <h3 class="lb" id="svByH" hidden>By store this year</h3>
+      <ul id="svStores" class="leaders svstores"></ul>
+      <p id="svNote" class="fine"></p>
     </section>
     <section class="card">
       <h2>Your stores</h2>
@@ -272,6 +286,6 @@ footer a{color:inherit}
 
 <script src="config.js?v=7"></script>
 <script src="catalog.js?v=8"></script>
-<script src="app.js?v=15"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
