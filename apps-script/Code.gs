@@ -45,6 +45,9 @@ var CATALOG = [
   ['tp','Toilet paper','roll',12,'toilet paper 12 rolls','toilet']
 ];
 
+// Starter items compare the plain version, so these variants are skipped unless the item asks for them.
+var SKIP_WORDS = /\b(decaf|decaffeinated|chocolate|honey nut|frosted|flavored|strawberry|vanilla|cinnamon|apple cinnamon|multi ?grain|organic)\b/i;
+
 var SHEETS = {
   Prices:   ['storeKey','itemId','price','amount','source','updated','note','regular'],
   Stores:   ['storeKey','chain','name','lat','lon','krogerLocationId','lastRequested','lastRefreshed'],
@@ -284,6 +287,7 @@ function refreshStore_(st, tok, storeSh, priceSh) {
         if (!(price > 0 && amt > 0)) return;
         if (amt < c[3] * 0.5 || amt > c[3] * 3) return; // compare similar sizes only
         if (String(prod.description || '').toLowerCase().indexOf(c[5]) < 0) return; // must be the right product
+        if (SKIP_WORDS.test(prod.description || '') && !SKIP_WORDS.test(c[4])) return; // plain version only (no decaf, flavored...)
         if (!best || price / amt < best.price / best.amt) best = { price: price, amt: amt, desc: prod.description + ' ' + it.size, reg: +pr.regular || price };
       });
     });
