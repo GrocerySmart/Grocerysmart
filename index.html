@@ -37,7 +37,7 @@ button{cursor:pointer}
 h2{font-size:20px;font-weight:800;margin:0 0 4px;letter-spacing:-.01em}
 .sub{color:var(--soft);font-size:14px;margin:0 0 14px}
 .side{position:sticky;top:16px;display:grid;gap:16px}
-@media (max-width:820px){.wrap{grid-template-columns:minmax(0,1fr)}.side{position:static;order:-1}}
+@media (max-width:820px){.wrap{grid-template-columns:minmax(0,1fr)}.side{position:static}}
 .save{background:var(--card);border:2px solid var(--amber);border-radius:18px;padding:20px}
 .save .big{font-size:clamp(40px,7vw,56px);font-weight:800;line-height:1;letter-spacing:-.03em;margin:6px 0 4px;white-space:nowrap}
 .save .big span{color:var(--amber)}
@@ -161,6 +161,17 @@ dialog{max-height:92vh;overflow-y:auto}
 .svgrid span{display:block;font-size:13px;color:var(--soft)}
 .svgrid b{display:block;font-size:clamp(17px,4.6vw,22px);font-weight:800;color:var(--green);font-variant-numeric:tabular-nums}
 .svstores{list-style:none;padding:0}
+#listCard{border:2px solid var(--green)}
+#listCard h2{font-size:24px}
+#tripCard{margin-top:24px}
+@media (max-width:820px){.maincol,.side{display:contents}.save{order:1}#listCard{order:2}#storesCard{order:3}#tripCard{order:4;margin-top:0}#savingsCard{order:5}#pointsCard{order:6}#shopCard{order:7}}
+.spin{display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px;border:2.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:gsspin .8s linear infinite}
+.spin.big{width:28px;height:28px;margin:0;border-width:3.5px;color:var(--green);flex:none}
+@keyframes gsspin{to{transform:rotate(360deg)}}
+.looking{display:flex;gap:14px;align-items:center;padding:14px;border-radius:12px;background:color-mix(in srgb,var(--green) 10%,transparent)}
+.looking b{display:block}
+.looking small{display:block;color:var(--soft);font-size:14px}
+.loc button:disabled{opacity:.85;cursor:progress}
 footer{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px) 110px;font-size:13px;color:var(--soft)}
 footer a{color:inherit}
 @media (max-width:520px){.row{grid-template-columns:minmax(0,1fr)}.tag{text-align:left}.bar{grid-template-columns:6em minmax(0,1fr) auto}}
@@ -185,9 +196,9 @@ footer a{color:inherit}
 </header>
 
 <main class="wrap">
-  <div>
+  <div class="maincol">
   <section class="card" id="listCard" aria-labelledby="list-h">
-    <h2 id="list-h">Your list</h2>
+    <h2 id="list-h">Your grocery list</h2>
     <p class="sub">Each tag shows the best per-unit price among your stores. Choose a brand, or scan the barcode on something you already have.</p>
     <form id="add" class="add">
       <input id="item" list="catalog" placeholder="Add anything, like milk or taco seasoning" autocomplete="off" aria-label="Add an item">
@@ -198,7 +209,7 @@ footer a{color:inherit}
     <div id="chips" class="chips" aria-label="Quick add"></div>
     <ul id="rows" class="rows"></ul>
   </section>
-    <section class="card" id="tripCard" aria-labelledby="trip-h" style="margin-top:24px">
+    <section class="card" id="tripCard" aria-labelledby="trip-h">
       <h2 id="trip-h">Your shopping trip</h2>
       <p class="sub"><span id="tripSum"></span> Check items off as you shop, then tap “Done shopping” to add what you saved to your totals. Want fewer stops? Move any item to another store.</p>
       <div id="trip"></div>
@@ -210,7 +221,8 @@ footer a{color:inherit}
 
   <aside class="side">
     <section class="save" aria-live="polite">
-      <h2>Split your trip</h2>
+      <h2>Your best price</h2>
+      <p class="sub" style="margin:0">We find the cheapest store for each item on your list.</p>
       <div id="big" class="big"></div>
       <p id="saveLine" class="sub" style="margin:0"></p>
       <div id="bars" class="bars"></div>
@@ -224,7 +236,7 @@ footer a{color:inherit}
       <ul id="svStores" class="leaders svstores"></ul>
       <p id="svNote" class="fine"></p>
     </section>
-    <section class="card">
+    <section class="card" id="storesCard">
       <h2>Your stores</h2>
       <p class="sub">Pick up to 3. <span id="pickCount"></span></p>
       <div id="stores" class="stores"></div>
@@ -242,7 +254,7 @@ footer a{color:inherit}
       <h3 class="lb">Top savers</h3>
       <ol id="leaders" class="leaders"></ol>
     </section>
-    <section class="card">
+    <section class="card" id="shopCard">
       <h2>Shop this list</h2>
       <p class="sub">Rather have someone else shop? Send your list to Instacart for pickup or delivery from stores near you.</p>
       <button class="btn ghost" type="button" disabled>Coming soon</button>
@@ -287,6 +299,6 @@ footer a{color:inherit}
 
 <script src="config.js?v=7"></script>
 <script src="catalog.js?v=8"></script>
-<script src="app.js?v=19"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>

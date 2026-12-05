@@ -205,7 +205,8 @@ function ago(t) {
 // ---- store finder ----
 function setNote(t) { $('topNote').textContent = t; }
 function findByZip(zip) {
-  setNote('Looking up ' + zip + '…');
+  searching(true); searchingCard('Looking up ' + zip + '\u2026');
+  setNote('Looking up ' + zip + '\u2026');
   fetch('https://api.zippopotam.us/us/' + encodeURIComponent(zip)).then(function (r) {
     if (!r.ok) throw new Error('zip');
     return r.json();
@@ -215,51 +216,84 @@ function findByZip(zip) {
     state.zip = zip;
     state.here = { lat: +p.latitude, lon: +p.longitude, label: p['place name'] + ', ' + p['state abbreviation'] };
     findStores();
-  }).catch(function () { setNote('We couldn’t find that ZIP code. Check it and try again.'); });
+  }).catch(function () { searching(false); render(); setNote('We couldn’t find that ZIP code. Check it and try again.'); });
 }
-function findStores() {
-  var h = state.here; if (!h) return;
-  setNote('Finding grocery stores near ' + h.label + '…');
-  $('stores').innerHTML = '<p class="status">Searching the map for stores…</p>';
-  var r = 14000;
-  var a = '(around:' + r + ',' + h.lat + ',' + h.lon + ');';
+var NOT_GROCERY = /pharmacy|fuel|gas station|liquor|wine|home improvement|outlet|tire|auto|lumber|supply|furniture|hardware|vape|tobacco|smoke shop|car wash/i;
+var SNAPSHOTS = [{ file: 'stores-atl.json', box: [33.45, -84.85, 34.45, -83.65] }]; // instant store lists (launch area)
+var busyFind = false;
+function searching(on) {
+  busyFind = on;
+  var b = $('locForm').querySelector('button[type=submit]'), g = $('gps');
+  b.disabled = g.disabled = on;
+  b.innerHTML = on ? '<span class="spin" aria-hidden="true"></span>Searching…' : 'Find stores';
+  $('locForm').setAttribute('aria-busy', on ? 'true' : 'false');
+}
+function searchingCard(msg) {
+  $('stores').innerHTML = '<div class="looking"><span class="spin big" aria-hidden="true"></span><div><b>Searching for stores near you…</b><small>' + esc(msg) + '</small></div></div>';
+}
+function toStore(h) {
+  return function (x) {
+    var name = x.name; if (!name || x.lat == null || NOT_GROCERY.test(name)) return null;
+    return { k: x.k, name: name, chain: chainOf(x.brand + ' ' + name), lat: x.lat, lon: x.lon, addr: x.addr || '', mi: miles(h.lat, h.lon, x.lat, x.lon) };
+  };
+}
+function overpassStores(h) {
+  var a = '(around:14000,' + h.lat + ',' + h.lon + ');';
   var q = '[out:json][timeout:60];(' +
     'nwr["shop"~"^(supermarket|wholesale|grocery)$"]' + a +
     'nwr["shop"="department_store"]["brand"~"Walmart|Target"]' + a +
-    'nwr["brand"="Kroger"]["amenity"!~"."]' + a +
-    'nwr["brand"="Publix"]["amenity"!~"."]' + a +
-    'nwr["brand"="Aldi"]["amenity"!~"."]' + a +
-    'nwr["brand"="ALDI"]["amenity"!~"."]' + a +
-    'nwr["brand"="Walmart"]["amenity"!~"."]' + a +
-    'nwr["brand"="Costco"]["amenity"!~"."]' + a +
-    'nwr["brand"="Harris Teeter"]["amenity"!~"."]' + a +
-    'nwr["brand"="Food Lion"]["amenity"!~"."]' + a +
+    'nwr["brand"~"^(Kroger|Publix|Aldi|ALDI|Walmart|Costco|Harris Teeter|Food Lion)$"]["amenity"!~"."]' + a +
     ');out center tags 120;';
-  var ck = 'gs-stores3-' + h.lat.toFixed(2) + ',' + h.lon.toFixed(2), cached = null;
-  try { cached = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
+  var servers = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass-api.de/api/interpreter'];
   var ask = function (url) {
     return fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
-      .then(function (res) { if (!res.ok) throw new Error('map'); return res.json(); });
+      .then(function (res) { return res.text(); })
+      .then(function (t) { if (t.charAt(0) !== '{') throw new Error('busy'); return JSON.parse(t); });
   };
-  var first = function (ps) { return new Promise(function (ok, no) { var n = ps.length; ps.forEach(function (p) { p.then(ok, function () { if (--n === 0) no(new Error('map')); }); }); }); };
-  var slow = setTimeout(function () { $('stores').innerHTML = '<p class="status">Still searching. The first search in a new area can take up to a minute.</p>'; }, 8000);
-  (cached && Date.now() - cached.t < 30 * 864e5 ? Promise.resolve(cached.j) : first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]).catch(function () { return new Promise(function (ok) { setTimeout(ok, 4000); }).then(function () { return first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]); }); }))
-    .then(function (j) {
-      clearTimeout(slow);
-      try { localStorage.setItem(ck, JSON.stringify({ t: Date.now(), j: j })); } catch (e) {}
+  var first = function () { return new Promise(function (ok, no) { var n = servers.length; servers.forEach(function (u) { ask(u).then(ok, function () { if (--n === 0) no(new Error('busy')); }); }); }); };
+  var started = Date.now(), tries = 0;
+  var attempt = function () {
+    tries++;
+    return first().catch(function () {
+      if (Date.now() - started > 75000) throw new Error('busy');
+      searchingCard(tries === 1 ? 'The store map is busy right now. Trying again…' : 'Still trying… the map is very busy. Thanks for waiting.');
+      return new Promise(function (ok) { setTimeout(ok, 5000); }).then(attempt);
+    });
+  };
+  return attempt().then(function (j) {
+    return (j.elements || []).map(function (e) {
+      var t = e.tags || {};
+      return { k: e.type + '/' + e.id, name: t.name || t.brand, brand: t.brand || '', lat: e.lat || (e.center && e.center.lat), lon: e.lon || (e.center && e.center.lon), addr: [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ') || t['addr:city'] || '' };
+    });
+  });
+}
+function snapshotStores(h) {
+  var snap = SNAPSHOTS.filter(function (x) { var b = x.box; return h.lat >= b[0] && h.lat <= b[2] && h.lon >= b[1] && h.lon <= b[3]; })[0];
+  if (!snap) return null;
+  return fetch(snap.file).then(function (r) { if (!r.ok) throw new Error('snap'); return r.json(); }).then(function (j) {
+    return j.s.map(function (x) { return { k: x[0], name: x[1], brand: x[2], lat: x[3], lon: x[4], addr: x[5] }; })
+      .filter(function (x) { return miles(h.lat, h.lon, x.lat, x.lon) <= 8.7; });
+  });
+}
+function findStores() {
+  var h = state.here; if (!h) return;
+  searching(true);
+  setNote('Searching for grocery stores near ' + h.label + '…');
+  searchingCard('This usually takes a few seconds.');
+  var ck = 'gs-stores4-' + h.lat.toFixed(2) + ',' + h.lon.toFixed(2), cached = null;
+  try { cached = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
+  var slow = setTimeout(function () { searchingCard('Still looking… the first search in a new area can take up to a minute.'); }, 9000);
+  var get = cached && Date.now() - cached.t < 30 * 864e5 ? Promise.resolve(cached.list)
+    : (snapshotStores(h) || Promise.reject(new Error('none'))).catch(function () { return overpassStores(h); })
+      .then(function (list) { try { localStorage.setItem(ck, JSON.stringify({ t: Date.now(), list: list })); } catch (e) {} return list; });
+  get.then(function (list) {
+      clearTimeout(slow); searching(false);
       var seen = {};
-      state.nearby = (j.elements || []).map(function (e) {
-        var t = e.tags || {}, lat = e.lat || (e.center && e.center.lat), lon = e.lon || (e.center && e.center.lon);
-        var name = t.brand || t.name; if (!name || lat == null) return null;
-        if (/pharmacy|fuel|gas station|liquor/i.test(t.name || '')) return null;
-        var addr = [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ') || t['addr:city'] || '';
-        return { k: e.type + '/' + e.id, name: t.name || name, chain: chainOf(name + ' ' + (t.name || '')), lat: lat, lon: lon, addr: addr, mi: miles(h.lat, h.lon, lat, lon) };
-      }).filter(function (x) {
+      state.nearby = list.map(toStore(h)).filter(function (x) {
         if (!x) return false;
         var near = x.chain + '@' + x.lat.toFixed(3) + ',' + x.lon.toFixed(3);
         if (seen[x.k] || seen[near]) return false; seen[x.k] = seen[near] = 1; return true;
-      })
-        .sort(function (a, b) { return a.mi - b.mi; }).slice(0, 30);
+      }).sort(function (a, b) { return a.mi - b.mi; }).slice(0, 30);
       if (!state.stores.length) {
         var picked = [], chains = {};
         var pick = function (s) { if (picked.length < 3 && !chains[s.chain]) { chains[s.chain] = 1; picked.push(s); } };
@@ -268,14 +302,14 @@ function findStores() {
         state.nearby.forEach(pick);
         state.stores = picked;
       }
-      setNote(state.nearby.length + ' grocery stores within 10 miles of ' + h.label + '.' + (DEMO ? ' Preview mode: prices are samples, not real.' : ''));
+      setNote(state.nearby.length ? state.nearby.length + ' grocery stores within about 9 miles of ' + h.label + '.' + (DEMO ? ' Preview mode: prices are samples, not real.' : '') : 'We didn’t find grocery stores near ' + h.label + '. Try a nearby ZIP code.');
       save(); loadPrices();
     })
     .catch(function () {
-      clearTimeout(slow);
+      clearTimeout(slow); searching(false);
       if (state.stores.length) { setNote('Showing your saved stores. The store map is busy, so the nearby list will refresh later.'); loadPrices(); return; }
-      setNote('The store map is busy right now. Try again in a minute.');
-      $('stores').innerHTML = '<p class="status">Couldn’t load stores. Tap “Find stores” to try again.</p>';
+      setNote('The store map is very busy right now. Please try again in a few minutes.');
+      $('stores').innerHTML = '<p class="status">Couldn’t load stores yet. Tap “Find stores” to try again.</p>';
     });
 }
 
@@ -366,13 +400,13 @@ function render() {
     $('saveLine').textContent = hasStores ? 'Prices show here as soon as your stores have them.' : 'Pick your stores to compare prices.';
   } else if (bestStore && saving > 0.005) {
     $('big').innerHTML = 'Save <span>' + money(saving) + '</span>';
-    $('saveLine').textContent = 'by buying each item where it costs least, compared with the cheapest single store (' + bestStore.name + ').';
+    $('saveLine').textContent = 'by buying each item at the store where it costs least, instead of doing all your shopping at ' + bestStore.name + '.';
   } else {
     $('big').textContent = money(split);
     $('saveLine').textContent = 'Your list at the best prices among your stores.';
   }
   var rowsB = state.stores.map(function (s) { return { n: s.name, v: tot[s.k].sum, m: tot[s.k].miss }; });
-  if (counted) rowsB.push({ n: 'Split trip', v: split, m: 0, split: 1 });
+  if (counted) rowsB.push({ n: 'Cheapest mix', v: split, m: 0, split: 1 });
   var max = Math.max.apply(null, rowsB.map(function (r) { return r.v; }).concat([1]));
   $('bars').innerHTML = rowsB.map(function (r) {
     return '<div class="bar' + (r.split ? ' split' : '') + '"><span>' + esc(r.n) + '</span><div class="tr"><div class="fl" style="width:' + (r.v / max * 100).toFixed(1) + '%"></div></div>' + (r.m ? '<em>' + r.m + ' missing</em>' : '<b>' + money(r.v) + '</b>') + '</div>';
@@ -416,16 +450,17 @@ $('add').addEventListener('submit', function (e) {
 });
 $('locForm').addEventListener('submit', function (e) {
   e.preventDefault();
+  if (busyFind) return;
   var z = $('zip').value.trim();
   if (!/^\d{5}$/.test(z)) { setNote('Enter a 5-digit ZIP code.'); return; }
   state.stores = []; findByZip(z);
 });
 $('gps').addEventListener('click', function () {
   if (!navigator.geolocation) { setNote('Your browser can’t share location. Enter a ZIP code instead.'); return; }
-  setNote('Finding your location…');
+  setNote('Finding your location\u2026'); searching(true); searchingCard('Finding your location\u2026');
   navigator.geolocation.getCurrentPosition(function (p) {
     state.here = { lat: p.coords.latitude, lon: p.coords.longitude, label: 'your location' }; state.zip = ''; state.stores = []; findStores();
-  }, function () { setNote('Location is off. Enter a ZIP code instead.'); }, { timeout: 10000 });
+  }, function () { searching(false); render(); setNote('We couldn\u2019t get your location. Check that location is allowed for this site, or enter a ZIP code instead.'); }, { timeout: 15000, maximumAge: 600000 });
 });
 
 // ---- receipt photos ----
