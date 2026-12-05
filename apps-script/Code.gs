@@ -448,3 +448,40 @@ function testSearch() {
   var o = upc_({ code: '078742370804', stores: stores });
   Logger.log('upc2 ' + JSON.stringify(o).slice(0, 400));
 }
+
+// ---------- store list snapshots (editor only) ----------
+// Builds a compact list of grocery stores in a box (south, west, north, east) from OpenStreetMap
+// and writes it as JSON text to the "StoreCache" tab, column A (split into 40,000-character pieces).
+// The website ships these lists as static files so the launch area loads instantly.
+function buildStoreSnapshot_(s, w, n, e) {
+  var b = '(' + s + ',' + w + ',' + n + ',' + e + ');';
+  var q = '[out:json][timeout:180];(' +
+    'nwr["shop"~"^(supermarket|wholesale|grocery)$"]' + b +
+    'nwr["shop"="department_store"]["brand"~"Walmart|Target"]' + b +
+    'nwr["brand"~"^(Kroger|Publix|Aldi|ALDI|Walmart|Costco|Harris Teeter|Food Lion|Sprouts Farmers Market|Lidl|Whole Foods Market|Trader Joe\'s|H Mart|Ingles|Sam\'s Club|BJ\'s Wholesale Club)$"]["amenity"!~"."]' + b +
+    ');out center tags;';
+  var urls = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  var j = null;
+  for (var attempt = 0; attempt < 6 && !j; attempt++) {
+    var res = UrlFetchApp.fetch(urls[attempt % urls.length], { method: 'post', payload: { data: q }, muteHttpExceptions: true });
+    var txt = res.getContentText();
+    if (res.getResponseCode() === 200 && txt.charAt(0) === '{') { try { j = JSON.parse(txt); } catch (err) { j = null; } }
+    if (!j) Utilities.sleep(8000);
+  }
+  if (!j) throw new Error('Map servers busy, try again later');
+  var out = [];
+  (j.elements || []).forEach(function (el) {
+    var t = el.tags || {}, lat = el.lat || (el.center && el.center.lat), lon = el.lon || (el.center && el.center.lon);
+    var name = t.name || t.brand; if (!name || lat == null) return;
+    var addr = [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ') || t['addr:city'] || '';
+    out.push([el.type + '/' + el.id, name, t.brand || '', Math.round(lat * 1e5) / 1e5, Math.round(lon * 1e5) / 1e5, addr]);
+  });
+  var text = JSON.stringify({ t: new Date().toISOString(), box: [s, w, n, e], s: out });
+  var ss = ss_(), sh = ss.getSheetByName('StoreCache') || ss.insertSheet('StoreCache');
+  sh.clear();
+  var parts = []; for (var i = 0; i < text.length; i += 40000) parts.push([text.slice(i, i + 40000)]);
+  sh.getRange(1, 1, parts.length, 1).setValues(parts);
+  Logger.log('stores: ' + out.length + ', pieces: ' + parts.length);
+}
+// Metro Atlanta (launch area: Gwinnett, North Fulton, Forsyth, Cobb, DeKalb, Fulton and nearby).
+function buildAtlantaSnapshot() { buildStoreSnapshot_(33.45, -84.85, 34.45, -83.65); }
