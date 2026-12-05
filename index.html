@@ -196,6 +196,12 @@ dialog{max-height:92vh;overflow-y:auto}
 .sug small{display:block;font-size:12px;color:var(--soft);line-height:1.3}
 .sug em{font-style:normal;font-weight:700;font-size:14px}
 .sugnote{display:flex;align-items:center;padding:8px 10px;font-size:13px;color:var(--soft)}
+.donebox{text-align:center;padding:8px 0 4px}
+.bigcheck{width:64px;height:64px;margin:4px auto 10px;border-radius:50%;background:var(--green);color:#fff;font-size:36px;font-weight:800;display:grid;place-items:center;animation:gspop .35s ease-out}
+@keyframes gspop{0%{transform:scale(.4);opacity:0}100%{transform:scale(1);opacity:1}}
+.donebox h3{margin:0 0 6px;font-size:22px}
+.donebtns{display:grid;gap:10px;margin-top:16px}
+.donebtns .btn{width:100%;min-height:48px}
 footer{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px) 110px;font-size:13px;color:var(--soft)}
 footer a{color:inherit}
 @media (max-width:520px){.row{grid-template-columns:minmax(0,1fr)}.tag{text-align:left}.bar{grid-template-columns:6em minmax(0,1fr) auto}}
@@ -298,6 +304,7 @@ footer a{color:inherit}
 <button id="snap" class="snap" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Snap a receipt</button>
 <dialog id="dlg" aria-labelledby="dlg-h">
   <h2 id="dlg-h">Share prices, earn points</h2>
+  <div id="dlgForm">
   <p class="sub" style="margin:0">Take one clear photo. You don't type anything: GrocerySmart reads it and adds the prices, usually within a day. Points arrive once the prices are added.</p>
   <div class="kind" role="group" aria-label="Photo type"><button type="button" id="kReceipt" aria-pressed="true">Receipt</button><button type="button" id="kFlyer" aria-pressed="false">Weekly flyer</button></div>
   <p id="kindHint" class="fine" style="margin:6px 0 0">Receipt: 10 points + 1 per price added.</p>
@@ -307,6 +314,13 @@ footer a{color:inherit}
   <input id="photo" type="file" accept="image/*" capture="environment" hidden>
   <p id="dlgMsg" class="fine" style="margin:0 0 12px"></p>
   <div class="acts"><button class="btn alt" type="button" id="close">Close</button><button class="btn" type="button" id="send" disabled>Send photo</button></div>
+  </div>
+  <div id="dlgDone" class="donebox" hidden>
+    <div class="bigcheck" aria-hidden="true">✓</div>
+    <h3 id="doneH">Got it, thank you!</h3>
+    <p id="doneP" class="sub"></p>
+    <div class="donebtns"><button class="btn" type="button" id="again">Snap another receipt</button><button class="btn alt" type="button" id="doneBtn">Done, back to my list</button></div>
+  </div>
 </dialog>
 
 <dialog id="pick" aria-labelledby="pick-h">
@@ -327,6 +341,6 @@ footer a{color:inherit}
 
 <script src="config.js?v=7"></script>
 <script src="catalog.js?v=8"></script>
-<script src="app.js?v=30"></script>
+<script src="app.js?v=31"></script>
 </body>
 </html>

@@ -520,9 +520,24 @@ $('gps').addEventListener('click', function () {
 });
 
 // ---- receipt photos ----
-var dlg = $('dlg'), photo = null;
+var dlg = $('dlg'), photo = null, sentCount = 0;
+function photoForm() { // back to an empty photo form (keeps the store and the receipt/flyer choice)
+  photo = null; $('photo').value = ''; $('dlgMsg').textContent = ''; $('thumb').hidden = true; $('dropText').hidden = false; $('send').disabled = true;
+  $('dlgForm').hidden = false; $('dlgDone').hidden = true;
+}
+function photoDone(title, text, canAgain) {
+  $('dlgForm').hidden = true; $('dlgDone').hidden = false;
+  $('doneH').textContent = title; $('doneP').textContent = text;
+  $('again').hidden = !canAgain; $('again').textContent = photoKind === 'flyer' ? 'Snap the next flyer page' : 'Snap another receipt';
+  try { $(canAgain ? 'again' : 'doneBtn').focus(); } catch (e) {}
+}
+$('again').addEventListener('click', function () { photoForm(); $('photo').click(); }); // opens the camera right away
+$('doneBtn').addEventListener('click', function () {
+  dlg.close(); window.scrollTo(0, 0);
+  if (sentCount) announce('<b>\u2713 Thank you! ' + sentCount + (sentCount === 1 ? ' photo' : ' photos') + ' sent.</b> Your points arrive once the prices are added, usually within a day.');
+});
 $('snap').addEventListener('click', function () {
-  photo = null; setKind('receipt'); $('dlgMsg').textContent = ''; $('thumb').hidden = true; $('dropText').hidden = false; $('send').disabled = true;
+  sentCount = 0; setKind('receipt'); photoForm();
   if (!CFG.api && !DEMO) $('dlgMsg').textContent = 'Photo sharing opens soon.';
   try { dlg.showModal(); } catch (err) { dlg.setAttribute('open', ''); }
 });
@@ -559,10 +574,15 @@ $('send').addEventListener('click', function () {
   })
     .then(function (r) { return r.json(); })
     .then(function (j) {
-      if (j && j.ok) { $('dlgMsg').textContent = 'Thank you! Your points arrive once its prices are added, usually within a day.'; loadMe(); return; }
+      if (j && j.ok) {
+        sentCount++; loadMe();
+        photoDone('Got it, thank you!', (photoKind === 'flyer' ? 'Flyer page received. ' : 'Receipt received. ') + 'Your points (' + (photoKind === 'flyer' ? '25' : '10') + ' + 1 for each price added) arrive once its prices are added, usually within a day.' + (sentCount > 1 ? ' That\u2019s ' + sentCount + ' photos so far.' : ''), true);
+        return;
+      }
       var err = j && j.error;
-      $('dlgMsg').textContent = err === 'duplicate' ? 'This photo was already sent. Thank you!' : err === 'limit' ? 'You\u2019ve sent 10 photos today. Thank you! Come back tomorrow for more points.' : 'That didn\u2019t go through. Please try again.';
-      if (err !== 'duplicate' && err !== 'limit') $('send').disabled = false;
+      if (err === 'duplicate') { photoDone('Already received', 'This photo was sent before, so it only counts once. Thank you!', true); return; }
+      if (err === 'limit') { photoDone('That\u2019s 10 for today', 'You\u2019ve sent 10 photos today. Thank you! Come back tomorrow for more points.', false); return; }
+      $('dlgMsg').textContent = 'That didn\u2019t go through. Please try again.'; $('send').disabled = false;
     })
     .catch(function () { $('dlgMsg').textContent = 'That didn\u2019t go through. Check your connection and try again.'; $('send').disabled = false; });
 });
