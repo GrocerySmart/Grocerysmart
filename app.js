@@ -281,7 +281,7 @@ function findStores() {
 
 // ---- prices ----
 function samplePrices() {
-  var base = { milk:3.39, milk2:3.39, eggs:3.19, bread:2.69, butter:4.39, cheese:2.49, yogurt:3.29, bananas:.59, apples:1.69, potatoes:.79, onions:1.09, chicken:3.89, beef:5.49, rice:.79, pasta:1.29, cereal:.27, oats:.11, pb:.14, coffee:.38, oj:7.38, beans:.07, tp:.62 };
+  var base = { milk:3.39, milk2:3.39, eggs:3.19, bread:.135, butter:4.39, cheese:.31, yogurt:.103, bananas:.59, apples:1.69, potatoes:.79, onions:1.09, chicken:3.89, beef:5.49, rice:.79, pasta:1.29, cereal:.27, oats:.11, pb:.14, coffee:.38, oj:7.38, beans:.07, tp:.62 };
   var mult = { kroger:1, publix:1.18, aldi:.84, walmart:.92, costco:.8, target:1.05, lidl:.86, other:1.08 };
   state.stores.forEach(function (s, si) {
     var m = mult[s.chain] || 1.04; prices[s.k] = {};
@@ -339,6 +339,7 @@ function render() {
       tag + (oth ? '<div class="others">' + oth + '</div>' : '') + sim + '</li>';
   }).join('') || '<li class="sub">Your list is empty. Add an item above.</li>';
 
+  renderTrip(views);
   var keys = state.stores.map(function (s) { return s.k; });
   var list = state.nearby.length ? state.nearby.slice() : [];
   state.stores.forEach(function (s) { if (!list.some(function (n) { return n.k === s.k; })) list.unshift(s); });
@@ -386,6 +387,8 @@ document.addEventListener('click', function (e) {
   else if (t.dataset.q) { var l = state.list[+t.dataset.q]; l.q = Math.max(1, l.q + (+t.dataset.d)); render(); }
   else if (t.dataset.rm) { state.list.splice(+t.dataset.rm, 1); render(); }
   else if (t.dataset.pick) { pickerForRow(+t.dataset.pick); }
+  else if (t.dataset.skip) { var sk = t.dataset.skip, tp = buildTrip(state.list.map(view)), gg = tp.groups[sk]; if (gg && gg.skip) gg.skip.moves.forEach(function (m) { state.list[m.i].at = m.to; }); render(); }
+  else if (t.dataset.keep) { state.keepStops = state.keepStops || {}; state.keepStops[t.dataset.keep] = true; render(); }
   else if (t.dataset.swap) {
     var sl = state.list[+t.dataset.swap], sv = sl && view(sl);
     if (!sv || !sv.sim) return;
@@ -633,6 +636,81 @@ function lookupCode(code) {
 $('scanBtn').addEventListener('click', function () { scanFor = -1; openScan(); });
 $('scanClose').addEventListener('click', function () { scanDlg.close(); });
 scanDlg.addEventListener('close', stopCam);
+
+// ---- in-store trip plan ----
+// Each item goes to its cheapest store unless the shopper moved it (l.at).
+// A "small stop" (about a fifth of the list or less) gets an offer to skip it.
+function costAt(v, l, o) { return v.cat ? o.unit * v.ref * l.q : o.price * l.q; }
+function buildTrip(views) {
+  var groups = {}, order = [], loose = [], priced = 0;
+  views.forEach(function (v, i) {
+    var l = state.list[i];
+    if (!v.of.length) { loose.push(i); return; }
+    priced++;
+    var o = (l.at && v.of.filter(function (x) { return x.s.k === l.at; })[0]) || v.of[0];
+    if (!groups[o.s.k]) { groups[o.s.k] = { s: o.s, items: [], sum: 0 }; order.push(o.s.k); }
+    groups[o.s.k].items.push({ i: i, o: o, cost: costAt(v, l, o) });
+    groups[o.s.k].sum += costAt(v, l, o);
+  });
+  order.sort(function (a, b) { return groups[b].items.length - groups[a].items.length || groups[b].sum - groups[a].sum; });
+  var keep = state.keepStops || {};
+  order.forEach(function (k, gi) {
+    var g = groups[k];
+    if (gi === 0 || order.length < 2 || priced < 4 || keep[k]) return;
+    if (g.items.length > Math.max(1, Math.round(priced * 0.2))) return;
+    var moves = [], extra = 0;
+    g.items.forEach(function (it) {
+      var v = views[it.i], l = state.list[it.i], alt = null;
+      order.forEach(function (k2) { if (alt || k2 === k) return; var o2 = v.of.filter(function (x) { return x.s.k === k2; })[0]; if (o2) alt = o2; });
+      if (alt) { moves.push({ i: it.i, to: alt.s.k }); extra += costAt(v, l, alt) - it.cost; }
+    });
+    if (moves.length === g.items.length) g.skip = { moves: moves, extra: extra, to: groups[moves[0].to].s.name };
+  });
+  return { groups: groups, order: order, loose: loose };
+}
+function renderTrip(views) {
+  var t = buildTrip(views), h = '', total = 0;
+  if (!t.order.length) { $('trip').innerHTML = '<p class="status">' + (state.stores.length ? 'Your trip shows here once your list has prices.' : 'Pick your stores to plan your trip.') + '</p>'; $('tripSum').textContent = ''; return; }
+  t.order.forEach(function (k) {
+    var g = t.groups[k]; total += g.sum;
+    h += '<div class="stop"><div class="stop-h"><b>' + esc(g.s.name) + '</b><span>' + g.items.length + (g.items.length === 1 ? ' item' : ' items') + ' · ' + money(g.sum) + '</span></div>';
+    if (g.skip) h += '<div class="skip"><p>Only ' + g.items.length + (g.items.length === 1 ? ' item' : ' items') + ' here. Get ' + (g.items.length === 1 ? 'it' : 'them') + ' at ' + esc(g.skip.to) + ' instead ' + (g.skip.extra > 0.005 ? 'for ' + money(g.skip.extra) + ' more' : g.skip.extra < -0.005 ? 'and save ' + money(-g.skip.extra) : 'for the same price') + ', and skip this stop.</p><button type="button" class="btn" data-skip="' + esc(k) + '">Skip this stop</button><button type="button" class="btn alt" data-keep="' + esc(k) + '">Keep it</button></div>';
+    h += '<ul class="tl">' + g.items.map(function (it) {
+      var l = state.list[it.i], v = views[it.i];
+      var opts = '<option value="" selected>Buy at another store\u2026</option>' + v.of.filter(function (o) { return o.s.k !== k; }).map(function (o) { var d = costAt(v, l, o) - it.cost; return '<option value="' + esc(o.s.k) + '">' + esc(o.s.name) + ' ' + money(costAt(v, l, o)) + (d > 0.005 ? ' (' + money(d) + ' more)' : d < -0.005 ? ' (' + money(-d) + ' less)' : ' (same price)') + '</option>'; }).join('');
+      return '<li class="' + (l.got ? 'got' : '') + '"><label><input type="checkbox" data-got="' + it.i + '"' + (l.got ? ' checked' : '') + '><span>' + esc(v.name) + (l.q > 1 ? ' × ' + l.q : '') + (it.o.x ? '<small>' + esc(pname(it.o.x.p)) + '</small>' : '<small>' + esc(v.amt) + '</small>') + '</span></label><em>' + money(it.cost) + '</em>' +
+        (v.of.length > 1 ? '<select data-at="' + it.i + '" aria-label="Buy ' + esc(v.name) + ' at">' + opts + '</select>' : '') + '</li>';
+    }).join('') + '</ul></div>';
+  });
+  if (t.loose.length) h += '<div class="stop"><div class="stop-h"><b>Anywhere</b><span>no price yet</span></div><ul class="tl">' + t.loose.map(function (i) {
+    var l = state.list[i], v = views[i];
+    return '<li class="' + (l.got ? 'got' : '') + '"><label><input type="checkbox" data-got="' + i + '"' + (l.got ? ' checked' : '') + '><span>' + esc(v.name) + (l.q > 1 ? ' × ' + l.q : '') + '</span></label></li>';
+  }).join('') + '</ul></div>';
+  $('trip').innerHTML = h;
+  $('tripSum').textContent = t.order.length + (t.order.length === 1 ? ' stop' : ' stops') + ' · about ' + money(total);
+}
+function tripText() {
+  var views = state.list.map(view), t = buildTrip(views), lines = ['My GrocerySmart list'];
+  t.order.forEach(function (k) {
+    var g = t.groups[k]; lines.push('', g.s.name + ' (' + money(g.sum) + ')');
+    g.items.forEach(function (it) { var l = state.list[it.i]; lines.push((l.got ? '[x] ' : '[ ] ') + views[it.i].name + (l.q > 1 ? ' x' + l.q : '') + ' - ' + money(it.cost)); });
+  });
+  if (t.loose.length) { lines.push('', 'Anywhere'); t.loose.forEach(function (i) { lines.push('[ ] ' + views[i].name); }); }
+  lines.push('', 'Prices from grocerysmart.github.io/Grocerysmart. Check the shelf price before you buy.');
+  return lines.join('\n');
+}
+document.addEventListener('change', function (e) {
+  var t = e.target;
+  if (t.dataset && t.dataset.at) { if (t.value) { state.list[+t.dataset.at].at = t.value; render(); } }
+  else if (t.dataset && t.dataset.got) { state.list[+t.dataset.got].got = t.checked; save(); t.closest('li').classList.toggle('got', t.checked); }
+});
+$('tripShare').addEventListener('click', function () {
+  var text = tripText();
+  if (navigator.share) { navigator.share({ title: 'My GrocerySmart list', text: text }).catch(function () {}); return; }
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { $('tripMsg').textContent = 'List copied. Paste it into a text or your notes.'; }).catch(function () { $('tripMsg').textContent = 'Couldn’t copy. Try Print instead.'; });
+});
+$('tripPrint').addEventListener('click', function () { window.print(); });
+$('tripClear').addEventListener('click', function () { state.list.forEach(function (l) { l.got = false; }); render(); });
 
 // ---- saver points ----
 var BADGES = [['First photo', function (m) { return m.photos >= 1; }], ['Flyer finder', function (m) { return m.flyers >= 1; }], ['Store pioneer', function (m) { return m.pioneer >= 1; }], ['Regular', function (m) { return m.photos >= 5; }], ['Super saver', function (m) { return m.photos >= 25; }], ['Price champ', function (m) { return m.prices >= 200; }]];

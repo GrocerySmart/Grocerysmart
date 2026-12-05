@@ -135,6 +135,25 @@ dialog select{width:100%;font-size:16px;padding:10px 12px;border:1.5px solid var
 .scanbtn{display:grid;place-items:center;width:48px;padding:0;background:transparent;border:1.5px solid var(--line);color:var(--ink)}
 .scanbtn svg{width:24px;height:24px}
 dialog{max-height:92vh;overflow-y:auto}
+.stop{border-top:1px solid var(--line);padding:12px 0 4px}
+.stop-h{display:flex;justify-content:space-between;gap:10px;align-items:baseline;margin-bottom:6px}
+.stop-h b{font-size:17px;font-weight:700;color:var(--green)}
+.stop-h span{font-size:14px;color:var(--soft);white-space:nowrap}
+.skip{background:var(--tag);border:1.5px solid var(--amber);border-radius:12px;padding:10px 12px;margin:4px 0 8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.skip p{margin:0;flex:1 1 100%;font-size:14px}
+.skip .btn{min-height:38px;padding:0 14px;font-size:14px}
+.tl{list-style:none;margin:0;padding:0}
+.tl li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:6px 0}
+.tl label{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.tl input[type=checkbox]{width:22px;height:22px;margin:1px 0 0;accent-color:var(--green);flex:none}
+.tl small{display:block;font-size:12px;color:var(--soft)}
+.tl em{font-style:normal;font-weight:600;font-variant-numeric:tabular-nums}
+.tl select{grid-column:1/-1;justify-self:start;margin-left:32px;font-size:13px;padding:2px 4px;border:0;background:transparent;color:var(--green);font-weight:600;max-width:calc(100% - 32px)}
+.btn.alt{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+.tl li.got span{text-decoration:line-through;color:var(--soft)}
+.tripacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.tripacts .btn{min-height:40px;font-size:14px}
+@media print{.top,.side,footer,.snap,#listCard,.tripacts,.skip,.tl select,dialog{display:none!important}.wrap{display:block;padding:0}.card{border:0}}
 footer{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px) 110px;font-size:13px;color:var(--soft)}
 footer a{color:inherit}
 @media (max-width:520px){.row{grid-template-columns:minmax(0,1fr)}.tag{text-align:left}.bar{grid-template-columns:6em minmax(0,1fr) auto}}
@@ -159,7 +178,8 @@ footer a{color:inherit}
 </header>
 
 <main class="wrap">
-  <section class="card" aria-labelledby="list-h">
+  <div>
+  <section class="card" id="listCard" aria-labelledby="list-h">
     <h2 id="list-h">Your list</h2>
     <p class="sub">Each tag shows the best per-unit price among your stores. Choose a brand, or scan the barcode on something you already have.</p>
     <form id="add" class="add">
@@ -171,6 +191,15 @@ footer a{color:inherit}
     <div id="chips" class="chips" aria-label="Quick add"></div>
     <ul id="rows" class="rows"></ul>
   </section>
+    <section class="card" id="tripCard" aria-labelledby="trip-h" style="margin-top:24px">
+      <h2 id="trip-h">Your shopping trip</h2>
+      <p class="sub"><span id="tripSum"></span> Check items off as you shop. Want fewer stops? Move any item to another store.</p>
+      <div id="trip"></div>
+      <div class="tripacts"><button class="btn" type="button" id="tripShare">Share list</button><button class="btn alt" type="button" id="tripPrint">Print</button><button class="btn alt" type="button" id="tripClear">Uncheck all</button></div>
+      <p id="tripMsg" class="fine" aria-live="polite"></p>
+    </section>
+  </div>
+
 
   <aside class="side">
     <section class="save" aria-live="polite">
@@ -200,7 +229,7 @@ footer a{color:inherit}
     </section>
     <section class="card">
       <h2>Shop this list</h2>
-      <p class="sub">Send your list to Instacart for pickup or delivery from stores near you.</p>
+      <p class="sub">Rather have someone else shop? Send your list to Instacart for pickup or delivery from stores near you.</p>
       <button class="btn ghost" type="button" disabled>Coming soon</button>
     </section>
   </aside>
@@ -243,6 +272,6 @@ footer a{color:inherit}
 
 <script src="config.js?v=7"></script>
 <script src="catalog.js?v=8"></script>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
