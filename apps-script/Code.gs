@@ -36,11 +36,11 @@ var CATALOG = [
   ['beef','Ground beef 80/20','lb',1,'ground beef 80% lean','beef'],
   ['rice','Long grain rice','lb',5,'long grain white rice','rice'],
   ['pasta','Spaghetti','lb',1,'spaghetti pasta 16 oz','spaghetti'],
-  ['cereal','Cheerios','oz',18,'original cheerios cereal','cheerios'],
+  ['cereal','Cheerios','oz',18,'cheerios','cheerios'],
   ['oats','Old fashioned oats','oz',42,'old fashioned oats','oat'],
   ['pb','Peanut butter','oz',40,'creamy peanut butter','peanut'],
   ['coffee','Ground coffee','oz',30,'ground coffee medium roast','coffee'],
-  ['oj','Orange juice','gal',0.40625,'orange juice no pulp 52 fl oz','orange'],
+  ['oj','Orange juice','gal',0.40625,'orange juice','orange'],
   ['beans','Black beans, canned','oz',15,'black beans 15 oz can','black bean'],
   ['tp','Toilet paper','roll',12,'toilet paper 12 rolls','toilet']
 ];
@@ -232,7 +232,7 @@ function krogerGet_(path, tok) {
 
 // Converts a Kroger size string ("1 gal", "128 fl oz", "12 ct", "2 ct / 16 oz") into the catalog unit.
 function amountIn_(size, unit) {
-  var s = String(size || '').toLowerCase().replace(/,/g, '');
+  var s = String(size || '').toLowerCase().replace(/,/g, '').replace(/\bhalf\s+gal/, '0.5 gal');
   var pack = 1, mp = /(\d+(?:\.\d+)?)\s*(?:ct|pk|pack)\s*\/\s*(.*)/.exec(s);
   if (mp) { pack = +mp[1]; s = mp[2]; }
   var m = /(\d+(?:\.\d+)?|\d+\/\d+)\s*(fl\s*oz|gal|gallon|oz|lb|lbs|ct|count|rolls?|rl|dozen|doz|qt|pt)\b/.exec(s);

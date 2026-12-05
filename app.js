@@ -68,7 +68,7 @@ function sameBrand(a, b) {
 }
 // Package size -> {q, g}: g is 'wt' (ounces), 'vol' (fluid ounces) or 'ct' (count).
 function norm(size, soldBy) {
-  var s = String(size || '').toLowerCase().replace(/,/g, ''), pack = 1;
+  var s = String(size || '').toLowerCase().replace(/,/g, '').replace(/\bhalf\s+gal/, '0.5 gal'), pack = 1;
   var mp = /(\d+(?:\.\d+)?)\s*(?:ct|pk|pack|count)\s*\/\s*(.*)/.exec(s); if (mp) { pack = +mp[1]; s = mp[2]; }
   var m = /(\d+(?:\.\d+)?|\d+\/\d+)\s*(fl\.?\s*oz|gal(?:lon)?s?|oz|lbs?|ct|count|rolls?|rl|dozen|doz|qt|pt|liters?|l|ml|kg|g|each|ea|pk|pack)\b/.exec(s);
   if (!m) return soldBy === 'WEIGHT' ? { q: 16, g: 'wt' } : null;
