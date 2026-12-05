@@ -32,6 +32,9 @@ button{cursor:pointer}
 .loc button{min-height:36px;border:0;border-radius:999px;padding:0 14px;background:#fff;color:#1d5a37;font-weight:600;font-size:14px}
 .loc .gps{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.4)}
 .note{max-width:1180px;margin:10px auto 0;font-size:13px;opacity:.85}
+.note.flash{opacity:1;font-size:15px;line-height:1.4;background:#fff7d6;color:#3d2e00;border-radius:12px;padding:10px 14px;animation:gsflash 1.2s ease-out}
+.note.flash b{color:#3d2e00}
+@keyframes gsflash{0%{box-shadow:0 0 0 0 rgba(255,214,0,.9)}100%{box-shadow:0 0 0 14px rgba(255,214,0,0)}}
 .wrap{max-width:1180px;margin:0 auto;padding:22px max(4vw,16px) 120px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px;align-items:start}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px}
 h2{font-size:20px;font-weight:800;margin:0 0 4px;letter-spacing:-.01em}
@@ -304,6 +307,6 @@ footer a{color:inherit}
 
 <script src="config.js?v=7"></script>
 <script src="catalog.js?v=8"></script>
-<script src="app.js?v=23"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>

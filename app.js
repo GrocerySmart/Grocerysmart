@@ -203,7 +203,10 @@ function ago(t) {
 }
 
 // ---- store finder ----
-function setNote(t) { $('topNote').textContent = t; }
+function setNote(t) { var n = $('topNote'); n.textContent = t; n.classList.remove('flash'); }
+function announce(html) { // a bright, noticeable result message under the search bar
+  var n = $('topNote'); n.innerHTML = html; n.classList.remove('flash'); void n.offsetWidth; n.classList.add('flash');
+}
 function findByZip(zip) {
   searching(true); searchingCard('Looking up ' + zip + '\u2026');
   setNote('Looking up ' + zip + '\u2026');
@@ -216,20 +219,23 @@ function findByZip(zip) {
     state.zip = zip;
     state.here = { lat: +p.latitude, lon: +p.longitude, label: p['place name'] + ', ' + p['state abbreviation'] };
     findStores();
-  }).catch(function () { searching(false); render(); setNote('We couldn’t find that ZIP code. Check it and try again.'); });
+  }).catch(function () { searching(false); render(); setNote('We couldn\u2019t find that ZIP code. Check it and try again.'); });
 }
 var NOT_GROCERY = /pharmacy|fuel|gas station|liquor|wine|home improvement|outlet|tire|auto|lumber|supply|furniture|hardware|vape|tobacco|smoke shop|car wash/i;
 var SNAPSHOTS = [{ file: 'stores-atl.json', box: [33.45, -84.85, 34.45, -83.65] }]; // instant store lists (launch area)
 var busyFind = false, noteExtra = '';
+var viaGps = false;
 function searching(on) {
   busyFind = on;
   var b = $('locForm').querySelector('button[type=submit]'), g = $('gps');
   b.disabled = g.disabled = on;
-  b.innerHTML = on ? '<span class="spin" aria-hidden="true"></span>Searching…' : 'Find stores';
+  b.innerHTML = on && !viaGps ? '<span class="spin" aria-hidden="true"></span>Searching\u2026' : 'Find stores';
+  g.innerHTML = on && viaGps ? '<span class="spin" aria-hidden="true"></span>Locating\u2026' : 'Use my location';
+  if (!on) viaGps = false;
   $('locForm').setAttribute('aria-busy', on ? 'true' : 'false');
 }
 function searchingCard(msg) {
-  $('stores').innerHTML = '<div class="looking"><span class="spin big" aria-hidden="true"></span><div><b>Searching for stores near you…</b><small>' + esc(msg) + '</small></div></div>';
+  $('stores').innerHTML = '<div class="looking"><span class="spin big" aria-hidden="true"></span><div><b>Searching for stores near you\u2026</b><small>' + esc(msg) + '</small></div></div>';
 }
 function toStore(h) {
   return function (x) {
@@ -256,7 +262,7 @@ function overpassStores(h) {
     tries++;
     return first().catch(function () {
       if (Date.now() - started > 75000) throw new Error('busy');
-      searchingCard(tries === 1 ? 'The store map is busy right now. Trying again…' : 'Still trying… the map is very busy. Thanks for waiting.');
+      searchingCard(tries === 1 ? 'The store map is busy right now. Trying again\u2026' : 'Still trying\u2026 the map is very busy. Thanks for waiting.');
       return new Promise(function (ok) { setTimeout(ok, 5000); }).then(attempt);
     });
   };
@@ -278,11 +284,11 @@ function snapshotStores(h) {
 function findStores() {
   var h = state.here; if (!h) return;
   searching(true);
-  setNote('Searching for grocery stores near ' + h.label + '…');
+  setNote('Searching for grocery stores near ' + h.label + '\u2026');
   searchingCard('This usually takes a few seconds.');
   var ck = 'gs-stores4-' + h.lat.toFixed(2) + ',' + h.lon.toFixed(2), cached = null;
   try { cached = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
-  var slow = setTimeout(function () { searchingCard('Still looking… the first search in a new area can take up to a minute.'); }, 9000);
+  var slow = setTimeout(function () { searchingCard('Still looking\u2026 the first search in a new area can take up to a minute.'); }, 9000);
   var get = cached && Date.now() - cached.t < 30 * 864e5 ? Promise.resolve(cached.list)
     : (snapshotStores(h) || Promise.reject(new Error('none'))).catch(function () { return overpassStores(h); })
       .then(function (list) { try { localStorage.setItem(ck, JSON.stringify({ t: Date.now(), list: list })); } catch (e) {} return list; });
@@ -302,14 +308,17 @@ function findStores() {
         state.nearby.forEach(pick);
         state.stores = picked;
       }
-      setNote((state.nearby.length ? state.nearby.length + ' grocery stores within about 9 miles of ' + h.label + '.' + (DEMO ? ' Preview mode: prices are samples, not real.' : '') : 'We didn’t find grocery stores near ' + h.label + '. Try a nearby ZIP code.') + noteExtra); noteExtra = '';
+      var found = state.nearby.length ? state.nearby.length + ' grocery stores within about 9 miles.' + (DEMO ? ' Preview mode: prices are samples, not real.' : '') : 'We didn\u2019t find grocery stores here. Try a nearby ZIP code.';
+      if (h.fromGps) { announce('<b>\u2713 Showing stores near ' + esc(h.label) + '.</b> ' + esc(found) + (noteExtra ? '<br>' + esc(noteExtra.trim()) : '')); $('zip').value = ''; $('zip').placeholder = h.label === 'your location' ? 'Near you' : 'Near ' + h.label; }
+      else setNote(found.replace('about 9 miles.', 'about 9 miles of ' + h.label + '.') + noteExtra);
+      noteExtra = '';
       save(); loadPrices();
     })
     .catch(function () {
       clearTimeout(slow); searching(false);
       if (state.stores.length) { setNote('Showing your saved stores. The store map is busy, so the nearby list will refresh later.'); loadPrices(); return; }
       setNote('The store map is very busy right now. Please try again in a few minutes.');
-      $('stores').innerHTML = '<p class="status">Couldn’t load stores yet. Tap “Find stores” to try again.</p>';
+      $('stores').innerHTML = '<p class="status">Couldn\u2019t load stores yet. Tap “Find stores” to try again.</p>';
     });
 }
 
@@ -357,10 +366,10 @@ function render() {
   $('rows').innerHTML = state.list.map(function (l, i) {
     var v = views[i], of = v.of, best = of[0];
     var none = !hasStores ? 'Pick your stores to see prices.'
-      : v.loading ? 'Checking the shelves…'
-      : v.cat ? 'No price at your stores yet. Snap a receipt or this week’s flyer to add it and earn points.'
+      : v.loading ? 'Checking the shelves\u2026'
+      : v.cat ? 'No price at your stores yet. Snap a receipt or this week\u2019s flyer to add it and earn points.'
       : !hasKroger ? 'Brand prices come live from Kroger-family stores for now. Snap a receipt to add your other stores.'
-      : l.pref === 'mine' ? 'Your brand isn’t on the shelf at your stores right now.'
+      : l.pref === 'mine' ? 'Your brand isn\u2019t on the shelf at your stores right now.'
       : v.any ? 'Not in stock at your stores right now.' : 'No match on the shelves. Tap “Change” to try a simpler name.';
     var tag = best
       ? '<div class="tag"><span class="st">' + esc(best.s.name) + '</span><span class="pr">' + money(v.cat ? best.unit * v.ref * l.q : best.price * l.q) + '</span><br><span class="un">' + v.per(best.unit) + ' · ' + esc(ago(best.t)) + '</span>' + (best.regUnit > best.unit * 1.01 ? '<span class="sale">On sale · usually ' + money(best.regUnit * (v.cat ? v.ref : best.x.n.q) * l.q) + '</span>' : '') + (best.x ? '<span class="pd">' + esc(pname(best.x.p)) + '</span>' : '') + '</div>'
@@ -368,7 +377,7 @@ function render() {
     var missing = best ? state.stores.filter(function (s) { return !of.some(function (o) { return o.s.k === s.k; }); }) : [];
     var oth = of.slice(1).map(function (o) { return '<span>' + esc(o.s.name) + ' <b>' + v.per(o.unit) + '</b></span>'; })
       .concat(missing.map(function (s) { return '<span>' + esc(s.name) + ' no price yet</span>'; })).join('');
-    var sim = v.sim ? '<div class="sim"><b>Similar for less:</b> ' + esc(pname(v.sim.x.p)) + ' at ' + esc(v.sim.s.name) + ', ' + money(v.sim.price) + ' (' + v.per(v.sim.unit) + ')' + (v.sim.save > 0.005 ? '. You’d save about ' + money(v.sim.save) + '.' : '.') + ' <button type="button" class="swap" data-swap="' + i + '">Switch to this</button></div>' : '';
+    var sim = v.sim ? '<div class="sim"><b>Similar for less:</b> ' + esc(pname(v.sim.x.p)) + ' at ' + esc(v.sim.s.name) + ', ' + money(v.sim.price) + ' (' + v.per(v.sim.unit) + ')' + (v.sim.save > 0.005 ? '. You\u2019d save about ' + money(v.sim.save) + '.' : '.') + ' <button type="button" class="swap" data-swap="' + i + '">Switch to this</button></div>' : '';
     return '<li class="row"><div><h3>' + esc(v.name) + '</h3><span class="amt">' + esc(v.amt) + (l.q > 1 ? ' × ' + l.q : '') + '</span>' +
       '<div class="qty"><button type="button" data-q="' + i + '" data-d="-1" aria-label="Fewer">−</button><span>' + l.q + '</span><button type="button" data-q="' + i + '" data-d="1" aria-label="More">+</button><button type="button" class="rm brandb" data-pick="' + i + '">' + (v.cat || l.pref === 'any' ? 'Choose brand' : 'Change') + '</button><button type="button" class="rm" data-rm="' + i + '">Remove</button></div></div>' +
       tag + (oth ? '<div class="others">' + oth + '</div>' : '') + sim + '</li>';
@@ -457,32 +466,32 @@ $('locForm').addEventListener('submit', function (e) {
 });
 // Approximate area from the internet connection, used when exact location isn't available.
 function approxArea(why) {
-  searchingCard('Finding your area…');
+  searchingCard('Finding your area\u2026');
   return fetch('https://get.geojs.io/v1/ip/geo.json').then(function (r) { return r.json(); }).then(function (j) {
     var lat = +j.latitude, lon = +j.longitude;
     if (!isFinite(lat) || !isFinite(lon) || j.country_code !== 'US') throw new Error('area');
-    state.here = { lat: lat, lon: lon, label: (j.city ? j.city + ', ' : '') + (STATE_ABBR[j.region] || j.region || 'your area') }; state.zip = ''; state.stores = [];
-    noteExtra = ' ' + why + ' For stores closer to you, type your ZIP code.';
+    state.here = { lat: lat, lon: lon, label: (j.city ? j.city + ', ' : '') + (STATE_ABBR[j.region] || j.region || 'your area'), fromGps: true }; state.zip = ''; state.stores = [];
+    noteExtra = ' ' + why;
     findStores();
   }).catch(function () {
     searching(false); render();
-    setNote('We couldn’t find your location. Type your ZIP code instead.');
+    announce('<b>We couldn\u2019t find your location.</b> Type your ZIP code above and tap Find stores.');
     try { $('zip').focus(); } catch (e) {}
   });
 }
 var STATE_ABBR = { Alabama: 'AL', Alaska: 'AK', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT', Delaware: 'DE', 'District of Columbia': 'DC', Florida: 'FL', Georgia: 'GA', Hawaii: 'HI', Idaho: 'ID', Illinois: 'IL', Indiana: 'IN', Iowa: 'IA', Kansas: 'KS', Kentucky: 'KY', Louisiana: 'LA', Maine: 'ME', Maryland: 'MD', Massachusetts: 'MA', Michigan: 'MI', Minnesota: 'MN', Mississippi: 'MS', Missouri: 'MO', Montana: 'MT', Nebraska: 'NE', Nevada: 'NV', 'New Hampshire': 'NH', 'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY', 'North Carolina': 'NC', 'North Dakota': 'ND', Ohio: 'OH', Oklahoma: 'OK', Oregon: 'OR', Pennsylvania: 'PA', 'Rhode Island': 'RI', 'South Carolina': 'SC', 'South Dakota': 'SD', Tennessee: 'TN', Texas: 'TX', Utah: 'UT', Vermont: 'VT', Virginia: 'VA', Washington: 'WA', 'West Virginia': 'WV', Wisconsin: 'WI', Wyoming: 'WY' };
 $('gps').addEventListener('click', function () {
   if (busyFind) return;
-  setNote('Finding your location…'); searching(true); searchingCard('Finding your location… If your phone asks, tap Allow.');
+  viaGps = true; searching(true); announce('<b>Finding your location\u2026</b> If your phone asks, tap <b>Allow</b>.'); searchingCard('Finding your location\u2026');
   if (!navigator.geolocation) { approxArea('We used your approximate area.'); return; }
   var done = false;
   var fallback = setTimeout(function () { if (!done) { done = true; approxArea('Location took too long, so we used your approximate area.'); } }, 12000);
   navigator.geolocation.getCurrentPosition(function (p) {
     if (done) return; done = true; clearTimeout(fallback);
-    state.here = { lat: p.coords.latitude, lon: p.coords.longitude, label: 'your location' }; state.zip = ''; state.stores = []; findStores();
+    state.here = { lat: p.coords.latitude, lon: p.coords.longitude, label: 'your location', fromGps: true }; state.zip = ''; state.stores = []; findStores();
   }, function (err) {
     if (done) return; done = true; clearTimeout(fallback);
-    approxArea(err && err.code === 1 ? 'Location sharing is off for this site, so we used your approximate area.' : 'We couldn’t get an exact location, so we used your approximate area.');
+    approxArea(err && err.code === 1 ? 'Your browser isn\u2019t sharing your location, so this is your approximate area. For exact results, type your ZIP code.' : 'We couldn\u2019t get an exact location, so this is your approximate area. For exact results, type your ZIP code.');
   }, { enableHighAccuracy: false, timeout: 11000, maximumAge: 600000 });
 });
 
@@ -558,7 +567,7 @@ function pkRender() {
   $('pick-h').textContent = pk.title || cap(pk.name);
   var h = '';
   if (pk.vars) h += '<p class="pkl">What kind?</p><div class="chips">' + pk.vars.map(function (v, i) { return '<button type="button" class="chip" data-pv="' + i + '" aria-pressed="' + (i === pk.v) + '">' + esc(v.l) + '</button>'; }).join('') + '</div>';
-  h += '<p class="pkl">Which brand?</p><div class="opts">' + [['any', 'Any brand', 'The cheapest one at your stores'], ['store', 'Store brand', 'The store’s own label, usually the best deal'], ['mine', 'My brand', 'The exact one you always buy']].map(function (o) {
+  h += '<p class="pkl">Which brand?</p><div class="opts">' + [['any', 'Any brand', 'The cheapest one at your stores'], ['store', 'Store brand', 'The store\u2019s own label, usually the best deal'], ['mine', 'My brand', 'The exact one you always buy']].map(function (o) {
     return '<button type="button" class="opt" data-pp="' + o[0] + '" aria-pressed="' + (pk.pref === o[0]) + '"><b>' + o[1] + '</b><small>' + o[2] + '</small></button>';
   }).join('') + '</div>';
   if (pk.pref === 'mine') {
@@ -570,7 +579,7 @@ function pkRender() {
 }
 function pkList() {
   if (!CFG.api && !DEMO) return '<p class="status">Brand search opens soon.</p>';
-  if (pk.loading || !pk.results) return '<p class="status">Looking at the shelves…</p>';
+  if (pk.loading || !pk.results) return '<p class="status">Looking at the shelves\u2026</p>';
   var m = matches({ must: pkMust(), mine: null }, pk.results).list, f = pk.filter.toLowerCase();
   if (f) m = m.filter(function (x) { return (x.p.b + ' ' + x.p.d).toLowerCase().indexOf(f) > -1; });
   m.sort(function (a, b) { return clean(a.p.b).localeCompare(clean(b.p.b)) || a.n.q - b.n.q; });
@@ -644,14 +653,14 @@ function qrOpts() {
 }
 function scanMsg(t) { $('scanMsg').textContent = t; }
 function openScan() {
-  scanBusy = false; scanMsg('Starting the camera…'); showDlg(scanDlg);
+  scanBusy = false; scanMsg('Starting the camera\u2026'); showDlg(scanDlg);
   loadQr().then(function () {
     if (!scanDlg.open) return;
     qr = new Html5Qrcode('reader', qrOpts());
     return qr.start({ facingMode: 'environment' }, { fps: 10, qrbox: function (w, h) { return { width: Math.floor(Math.min(300, w * 0.85)), height: Math.floor(Math.min(150, h * 0.6)) }; } }, onCode, function () {})
       .then(function () { scanMsg('Line the barcode up inside the box and hold still.'); })
       .catch(function () { qr = null; scanMsg('The camera is off or blocked. Tap “Take a photo instead”.'); });
-  }).catch(function () { scanMsg('The scanner didn’t load. Check your connection and try again.'); });
+  }).catch(function () { scanMsg('The scanner didn\u2019t load. Check your connection and try again.'); });
 }
 function stopCam() {
   var q = qr; qr = null;
@@ -660,18 +669,18 @@ function stopCam() {
 function onCode(text) { if (scanBusy) return; scanBusy = true; stopCam(); lookupCode(String(text || '').replace(/\D/g, '')); }
 $('scanPhoto').addEventListener('change', function (e) {
   var f = e.target.files && e.target.files[0]; if (!f) return;
-  stopCam(); scanMsg('Reading the photo…');
+  stopCam(); scanMsg('Reading the photo\u2026');
   loadQr().then(function () { return new Html5Qrcode('reader', qrOpts()).scanFile(f, false); })
     .then(function (code) { e.target.value = ''; onCode(code); })
-    .catch(function () { e.target.value = ''; scanMsg('Couldn’t find a barcode in that photo. Try again closer, in good light.'); });
+    .catch(function () { e.target.value = ''; scanMsg('Couldn\u2019t find a barcode in that photo. Try again closer, in good light.'); });
 });
 function termFrom(name, brand) {
   var s = clean(name).replace(new RegExp('^' + String(brand || '').replace(/[^\w ]/g, '').trim() + '\\s*', 'i'), '');
   return s.replace(/\b\d+(\.\d+)?\s*(fl oz|oz|lb|ct|gal|qt|ml|l|pk)\b/gi, '').replace(/\s+/g, ' ').trim().toLowerCase() || clean(name).toLowerCase();
 }
 function lookupCode(code) {
-  if (code.length < 8) { scanBusy = false; scanMsg('That didn’t read clearly. Try again.'); return; }
-  scanMsg('Got it (' + code + '). Looking it up…');
+  if (code.length < 8) { scanBusy = false; scanMsg('That didn\u2019t read clearly. Try again.'); return; }
+  scanMsg('Got it (' + code + '). Looking it up\u2026');
   var idx = scanFor; scanFor = -1;
   var go = function (j) {
     if (j && j.found === 'kroger' && j.products && j.products.length) {
@@ -684,7 +693,7 @@ function lookupCode(code) {
       openPicker({ idx: idx, name: term2, title: cap(clean(j.name)), vars: null, v: -1, pref: 'mine', term: term2, must: mustWords(term2).slice(-1), mine: { id: '', b: j.brand || '', d: j.name, s: j.size || '' }, fromScan: true });
     } else {
       scanBusy = false;
-      scanMsg(j && j.ok ? 'We don’t know that barcode yet. Close this and type the item’s name instead.' : 'That didn’t go through. Check your connection and try again.');
+      scanMsg(j && j.ok ? 'We don\u2019t know that barcode yet. Close this and type the item\u2019s name instead.' : 'That didn\u2019t go through. Check your connection and try again.');
     }
   };
   if (DEMO) { var dp = demoProducts('sample item')[0]; return go({ ok: true, found: 'kroger', products: [dp] }); }
@@ -780,7 +789,7 @@ document.addEventListener('change', function (e) {
 $('tripShare').addEventListener('click', function () {
   var text = tripText();
   if (navigator.share) { navigator.share({ title: 'My GrocerySmart list', text: text }).catch(function () {}); return; }
-  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { $('tripMsg').textContent = 'List copied. Paste it into a text or your notes.'; }).catch(function () { $('tripMsg').textContent = 'Couldn’t copy. Try Print instead.'; });
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { $('tripMsg').textContent = 'List copied. Paste it into a text or your notes.'; }).catch(function () { $('tripMsg').textContent = 'Couldn\u2019t copy. Try Print instead.'; });
 });
 $('tripPrint').addEventListener('click', function () { window.print(); });
 $('tripClear').addEventListener('click', function () { state.list.forEach(function (l) { l.got = false; }); render(); });
