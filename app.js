@@ -53,7 +53,7 @@ function mustWords(name) {
 }
 function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
 function clean(s) { return String(s || '').replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim(); }
-function pname(p) { return clean(p.d) + (p.s ? ', ' + p.s : ''); }
+function pname(p) { return clean(p.d).replace(/\s*-?\s*\b(\d+(\.\d+)?\s*(fl\.?\s*oz|oz|lb|lbs|ct|gal|qt|pk|count))\.?$/i, '').replace(/\s*-\s*$/, '') + (p.s ? ', ' + p.s : ''); }
 function variantsFor(text) {
   var t = ' ' + String(text || '').toLowerCase().replace(/[^a-z0-9% ]/g, ' ') + ' ';
   var key = Object.keys(VARIANTS).filter(function (k) { return t.indexOf(' ' + k) > -1; })[0];
@@ -70,7 +70,7 @@ function sameBrand(a, b) {
 function norm(size, soldBy) {
   var s = String(size || '').toLowerCase().replace(/,/g, ''), pack = 1;
   var mp = /(\d+(?:\.\d+)?)\s*(?:ct|pk|pack|count)\s*\/\s*(.*)/.exec(s); if (mp) { pack = +mp[1]; s = mp[2]; }
-  var m = /(\d+(?:\.\d+)?|\d+\/\d+)\s*(fl\.?\s*oz|gal(?:lon)?s?|oz|lbs?|ct|count|rolls?|rl|dozen|doz|qt|pt|liters?|l|ml|each|ea|pk|pack)\b/.exec(s);
+  var m = /(\d+(?:\.\d+)?|\d+\/\d+)\s*(fl\.?\s*oz|gal(?:lon)?s?|oz|lbs?|ct|count|rolls?|rl|dozen|doz|qt|pt|liters?|l|ml|kg|g|each|ea|pk|pack)\b/.exec(s);
   if (!m) return soldBy === 'WEIGHT' ? { q: 16, g: 'wt' } : null;
   var q = m[1].indexOf('/') > -1 ? +m[1].split('/')[0] / +m[1].split('/')[1] : +m[1], u = m[2].replace(/[\s.]/g, ''), g = 'ct';
   if (u === 'oz') g = 'wt';
@@ -81,6 +81,8 @@ function norm(size, soldBy) {
   else if (u === 'pt') { g = 'vol'; q *= 16; }
   else if (u === 'l' || /^liter/.test(u)) { g = 'vol'; q *= 33.814; }
   else if (u === 'ml') { g = 'vol'; q /= 29.5735; }
+  else if (u === 'g') { g = 'wt'; q /= 28.3495; }
+  else if (u === 'kg') { g = 'wt'; q *= 35.274; }
   else if (u === 'dozen' || u === 'doz') q *= 12;
   q *= pack;
   return q > 0 ? { q: q, g: g } : null;
