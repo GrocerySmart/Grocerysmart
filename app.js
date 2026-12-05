@@ -223,7 +223,20 @@ function findByZip(zip) {
 }
 var NOT_GROCERY = /pharmacy|fuel|gas station|liquor|wine|home improvement|outlet|tire|auto|lumber|supply|furniture|hardware|vape|tobacco|smoke shop|car wash/i;
 var SNAPSHOTS = [{ file: 'stores-atl.json', box: [33.45, -84.85, 34.45, -83.65] }]; // instant store lists (launch area)
-var busyFind = false, noteExtra = '';
+var busyFind = false, noteExtra = '', userAsked = false;
+// After a search the shopper started, bring their stores into view and highlight them.
+function revealStores() {
+  var c = $('storesCard'); if (!c) return;
+  var names = state.stores.map(function (x) { return x.name; });
+  if (names.length) {
+    var t = $('topNote');
+    t.insertAdjacentHTML('beforeend', '<br>Comparing <b>' + esc(names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]) + '</b>. <a href="#storesCard" class="seestores">Change stores</a>');
+  }
+  setTimeout(function () {
+    c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    c.classList.remove('lookhere'); void c.offsetWidth; c.classList.add('lookhere');
+  }, 250);
+}
 var viaGps = false;
 function searching(on) {
   busyFind = on;
@@ -310,12 +323,13 @@ function findStores() {
       }
       var found = state.nearby.length ? state.nearby.length + ' grocery stores within about 9 miles.' + (DEMO ? ' Preview mode: prices are samples, not real.' : '') : 'We didn\u2019t find grocery stores here. Try a nearby ZIP code.';
       if (h.fromGps) { announce('<b>\u2713 Showing stores near ' + esc(h.label) + '.</b> ' + esc(found) + (noteExtra ? '<br>' + esc(noteExtra.trim()) : '')); $('zip').value = ''; $('zip').placeholder = h.label === 'your location' ? 'Near you' : 'Near ' + h.label; }
+      else if (userAsked) announce('<b>\u2713 ' + esc(found.replace('about 9 miles.', 'about 9 miles of ' + h.label + '.')) + '</b>');
       else setNote(found.replace('about 9 miles.', 'about 9 miles of ' + h.label + '.') + noteExtra);
       noteExtra = '';
-      save(); loadPrices();
+      save(); loadPrices(); if (userAsked) { userAsked = false; render(); revealStores(); }
     })
     .catch(function () {
-      clearTimeout(slow); searching(false);
+      clearTimeout(slow); searching(false); userAsked = false;
       if (state.stores.length) { setNote('Showing your saved stores. The store map is busy, so the nearby list will refresh later.'); loadPrices(); return; }
       setNote('The store map is very busy right now. Please try again in a few minutes.');
       $('stores').innerHTML = '<p class="status">Couldn\u2019t load stores yet. Tap “Find stores” to try again.</p>';
@@ -462,7 +476,7 @@ $('locForm').addEventListener('submit', function (e) {
   if (busyFind) return;
   var z = $('zip').value.trim();
   if (!/^\d{5}$/.test(z)) { setNote('Enter a 5-digit ZIP code.'); return; }
-  state.stores = []; findByZip(z);
+  state.stores = []; userAsked = true; findByZip(z);
 });
 // Approximate area from the internet connection, used when exact location isn't available.
 function approxArea(why) {
@@ -482,7 +496,7 @@ function approxArea(why) {
 var STATE_ABBR = { Alabama: 'AL', Alaska: 'AK', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT', Delaware: 'DE', 'District of Columbia': 'DC', Florida: 'FL', Georgia: 'GA', Hawaii: 'HI', Idaho: 'ID', Illinois: 'IL', Indiana: 'IN', Iowa: 'IA', Kansas: 'KS', Kentucky: 'KY', Louisiana: 'LA', Maine: 'ME', Maryland: 'MD', Massachusetts: 'MA', Michigan: 'MI', Minnesota: 'MN', Mississippi: 'MS', Missouri: 'MO', Montana: 'MT', Nebraska: 'NE', Nevada: 'NV', 'New Hampshire': 'NH', 'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY', 'North Carolina': 'NC', 'North Dakota': 'ND', Ohio: 'OH', Oklahoma: 'OK', Oregon: 'OR', Pennsylvania: 'PA', 'Rhode Island': 'RI', 'South Carolina': 'SC', 'South Dakota': 'SD', Tennessee: 'TN', Texas: 'TX', Utah: 'UT', Vermont: 'VT', Virginia: 'VA', Washington: 'WA', 'West Virginia': 'WV', Wisconsin: 'WI', Wyoming: 'WY' };
 $('gps').addEventListener('click', function () {
   if (busyFind) return;
-  viaGps = true; searching(true); announce('<b>Finding your location\u2026</b> If your phone asks, tap <b>Allow</b>.'); searchingCard('Finding your location\u2026');
+  viaGps = true; userAsked = true; searching(true); announce('<b>Finding your location\u2026</b> If your phone asks, tap <b>Allow</b>.'); searchingCard('Finding your location\u2026');
   if (!navigator.geolocation) { approxArea('We used your approximate area.'); return; }
   var done = false;
   var fallback = setTimeout(function () { if (!done) { done = true; approxArea('Location took too long, so we used your approximate area.'); } }, 12000);
