@@ -36,17 +36,17 @@ var CATALOG = [
   ['beef','Ground beef 80/20','lb',1,'ground beef 80% lean','beef'],
   ['rice','Long grain rice','lb',5,'long grain white rice','rice'],
   ['pasta','Spaghetti','lb',1,'spaghetti pasta 16 oz','spaghetti'],
-  ['cereal','Cheerios','oz',18,'cheerios','cheerios'],
+  ['cereal','Cheerios','oz',18,'original cheerios cereal','cheerios'],
   ['oats','Old fashioned oats','oz',42,'old fashioned oats','oat'],
   ['pb','Peanut butter','oz',40,'creamy peanut butter','peanut'],
   ['coffee','Ground coffee','oz',30,'ground coffee medium roast','coffee'],
-  ['oj','Orange juice','gal',0.40625,'orange juice 52 oz','orange'],
+  ['oj','Orange juice','gal',0.40625,'orange juice no pulp 52 fl oz','orange'],
   ['beans','Black beans, canned','oz',15,'black beans 15 oz can','black bean'],
   ['tp','Toilet paper','roll',12,'toilet paper 12 rolls','toilet']
 ];
 
 // Starter items compare the plain version, so these variants are skipped unless the item asks for them.
-var SKIP_WORDS = /\b(decaf|decaffeinated|chocolate|honey nut|frosted|flavored|strawberry|vanilla|cinnamon|apple cinnamon|multi ?grain|organic)\b/i;
+var SKIP_WORDS = /\b(decaf|decaffeinated|chocolate|honey nut|frosted|flavored|strawberry|vanilla|cinnamon|apple cinnamon|multi ?grain|organic|crunch|kona|french vanilla|hazelnut)\b/i;
 
 var SHEETS = {
   Prices:   ['storeKey','itemId','price','amount','source','updated','note','regular'],
@@ -273,7 +273,7 @@ function refreshStore_(st, tok, storeSh, priceSh) {
     storeSh.getRange(st.row, 6).setValue("'" + loc);
   }
   var reqs = cat.map(function (c) {
-    return { url: 'https://api.kroger.com/v1/products?filter.term=' + encodeURIComponent(c[4]) + '&filter.locationId=' + loc + '&filter.limit=20',
+    return { url: 'https://api.kroger.com/v1/products?filter.term=' + encodeURIComponent(c[4]) + '&filter.locationId=' + loc + '&filter.limit=50',
              headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' }, muteHttpExceptions: true };
   });
   var res = UrlFetchApp.fetchAll(reqs), now = new Date(), out = [];
