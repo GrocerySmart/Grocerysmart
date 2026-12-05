@@ -220,7 +220,7 @@ function findByZip(zip) {
 }
 var NOT_GROCERY = /pharmacy|fuel|gas station|liquor|wine|home improvement|outlet|tire|auto|lumber|supply|furniture|hardware|vape|tobacco|smoke shop|car wash/i;
 var SNAPSHOTS = [{ file: 'stores-atl.json', box: [33.45, -84.85, 34.45, -83.65] }]; // instant store lists (launch area)
-var busyFind = false;
+var busyFind = false, noteExtra = '';
 function searching(on) {
   busyFind = on;
   var b = $('locForm').querySelector('button[type=submit]'), g = $('gps');
@@ -302,7 +302,7 @@ function findStores() {
         state.nearby.forEach(pick);
         state.stores = picked;
       }
-      setNote(state.nearby.length ? state.nearby.length + ' grocery stores within about 9 miles of ' + h.label + '.' + (DEMO ? ' Preview mode: prices are samples, not real.' : '') : 'We didn’t find grocery stores near ' + h.label + '. Try a nearby ZIP code.');
+      setNote((state.nearby.length ? state.nearby.length + ' grocery stores within about 9 miles of ' + h.label + '.' + (DEMO ? ' Preview mode: prices are samples, not real.' : '') : 'We didn’t find grocery stores near ' + h.label + '. Try a nearby ZIP code.') + noteExtra); noteExtra = '';
       save(); loadPrices();
     })
     .catch(function () {
@@ -455,12 +455,35 @@ $('locForm').addEventListener('submit', function (e) {
   if (!/^\d{5}$/.test(z)) { setNote('Enter a 5-digit ZIP code.'); return; }
   state.stores = []; findByZip(z);
 });
+// Approximate area from the internet connection, used when exact location isn't available.
+function approxArea(why) {
+  searchingCard('Finding your area…');
+  return fetch('https://get.geojs.io/v1/ip/geo.json').then(function (r) { return r.json(); }).then(function (j) {
+    var lat = +j.latitude, lon = +j.longitude;
+    if (!isFinite(lat) || !isFinite(lon) || j.country_code !== 'US') throw new Error('area');
+    state.here = { lat: lat, lon: lon, label: (j.city ? j.city + ', ' : '') + (STATE_ABBR[j.region] || j.region || 'your area') }; state.zip = ''; state.stores = [];
+    noteExtra = ' ' + why + ' For stores closer to you, type your ZIP code.';
+    findStores();
+  }).catch(function () {
+    searching(false); render();
+    setNote('We couldn’t find your location. Type your ZIP code instead.');
+    try { $('zip').focus(); } catch (e) {}
+  });
+}
+var STATE_ABBR = { Alabama: 'AL', Alaska: 'AK', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT', Delaware: 'DE', 'District of Columbia': 'DC', Florida: 'FL', Georgia: 'GA', Hawaii: 'HI', Idaho: 'ID', Illinois: 'IL', Indiana: 'IN', Iowa: 'IA', Kansas: 'KS', Kentucky: 'KY', Louisiana: 'LA', Maine: 'ME', Maryland: 'MD', Massachusetts: 'MA', Michigan: 'MI', Minnesota: 'MN', Mississippi: 'MS', Missouri: 'MO', Montana: 'MT', Nebraska: 'NE', Nevada: 'NV', 'New Hampshire': 'NH', 'New Jersey': 'NJ', 'New Mexico': 'NM', 'New York': 'NY', 'North Carolina': 'NC', 'North Dakota': 'ND', Ohio: 'OH', Oklahoma: 'OK', Oregon: 'OR', Pennsylvania: 'PA', 'Rhode Island': 'RI', 'South Carolina': 'SC', 'South Dakota': 'SD', Tennessee: 'TN', Texas: 'TX', Utah: 'UT', Vermont: 'VT', Virginia: 'VA', Washington: 'WA', 'West Virginia': 'WV', Wisconsin: 'WI', Wyoming: 'WY' };
 $('gps').addEventListener('click', function () {
-  if (!navigator.geolocation) { setNote('Your browser can’t share location. Enter a ZIP code instead.'); return; }
-  setNote('Finding your location\u2026'); searching(true); searchingCard('Finding your location\u2026');
+  if (busyFind) return;
+  setNote('Finding your location…'); searching(true); searchingCard('Finding your location… If your phone asks, tap Allow.');
+  if (!navigator.geolocation) { approxArea('We used your approximate area.'); return; }
+  var done = false;
+  var fallback = setTimeout(function () { if (!done) { done = true; approxArea('Location took too long, so we used your approximate area.'); } }, 12000);
   navigator.geolocation.getCurrentPosition(function (p) {
+    if (done) return; done = true; clearTimeout(fallback);
     state.here = { lat: p.coords.latitude, lon: p.coords.longitude, label: 'your location' }; state.zip = ''; state.stores = []; findStores();
-  }, function () { searching(false); render(); setNote('We couldn\u2019t get your location. Check that location is allowed for this site, or enter a ZIP code instead.'); }, { timeout: 15000, maximumAge: 600000 });
+  }, function (err) {
+    if (done) return; done = true; clearTimeout(fallback);
+    approxArea(err && err.code === 1 ? 'Location sharing is off for this site, so we used your approximate area.' : 'We couldn’t get an exact location, so we used your approximate area.');
+  }, { enableHighAccuracy: false, timeout: 11000, maximumAge: 600000 });
 });
 
 // ---- receipt photos ----
