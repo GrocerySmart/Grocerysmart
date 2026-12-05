@@ -109,7 +109,7 @@ function demoProducts(term) {
   return rows.map(function (r, i) {
     var at = {};
     state.stores.forEach(function (s, si) { if (s.chain === 'kroger' || si === 0) at[s.k] = +(base * r[3] * (1 + si * 0.04)).toFixed(2); });
-    return { id: 'demo' + i, b: r[0], d: r[1], s: r[2], w: '', img: '', at: at };
+    return { id: 'demo-' + term + '-' + i, b: r[0], d: r[1], s: r[2], w: '', img: '', at: at };
   });
 }
 // Live shelf search (Kroger family for now). Results are kept 6 hours on this phone.
@@ -223,7 +223,7 @@ function findByZip(zip) {
 }
 var NOT_GROCERY = /pharmacy|fuel|gas station|liquor|wine|home improvement|outlet|tire|auto|lumber|supply|furniture|hardware|vape|tobacco|smoke shop|car wash/i;
 var SNAPSHOTS = [{ file: 'stores-atl.json', box: [33.45, -84.85, 34.45, -83.65] }]; // instant store lists (launch area)
-var busyFind = false, noteExtra = '', userAsked = false, storeMsg = '', showAllStores = false, loadingStores = {};
+var busyFind = false, noteExtra = '', userAsked = false, storeMsg = '', showAllStores = false, loadingStores = {}, stickyStores = {}, anchor = null;
 // After a search the shopper started, bring their stores into view and highlight them.
 function revealStores() {
   var c = $('storesCard'); if (!c) return;
@@ -296,7 +296,7 @@ function snapshotStores(h) {
 }
 function findStores() {
   var h = state.here; if (!h) return;
-  showAllStores = false; storeMsg = '';
+  showAllStores = false; storeMsg = ''; stickyStores = {};
   searching(true);
   setNote('Searching for grocery stores near ' + h.label + '\u2026');
   searchingCard('This usually takes a few seconds.');
@@ -372,7 +372,7 @@ function offers(item) {
 
 // ---- render ----
 function render() {
-  $('catalog').innerHTML = CAT.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join('');
+  var keep = anchor && Date.now() < anchor.until ? anchor : null;
   $('chips').innerHTML = CAT.filter(function (c) { return !state.list.some(function (l) { return l.id === c.id; }); }).slice(0, 6)
     .map(function (c) { return '<button class="chip" type="button" data-add="' + c.id + '">+ ' + esc(c.name) + '</button>'; }).join('');
   var hasStores = state.stores.length > 0;
@@ -403,7 +403,8 @@ function render() {
   var list = state.nearby.length ? state.nearby.slice() : [];
   state.stores.forEach(function (s) { if (!list.some(function (n) { return n.k === s.k; })) list.unshift(s); });
   var hidden = 0;
-  if (!showAllStores && list.length > 10) { var shown = list.filter(function (s, i) { return i < 10 || keys.indexOf(s.k) > -1; }); hidden = list.length - shown.length; list = shown; }
+  if (!showAllStores && list.length > 10) { var shown = list.filter(function (s, i) { return i < 10 || keys.indexOf(s.k) > -1 || stickyStores[s.k]; }); hidden = list.length - shown.length; list = shown; }
+  list.forEach(function (s) { stickyStores[s.k] = 1; });
   $('stores').innerHTML = list.length ? list.map(function (s) {
     var on = keys.indexOf(s.k) > -1, any = prices[s.k] && Object.keys(prices[s.k]).length;
     var srcLine = on && loadingStores[s.k] && !any ? 'Loading prices\u2026' : on ? (any ? SRC[prices[s.k][Object.keys(prices[s.k])[0]].src] || 'Shopper receipts' : (s.chain === 'kroger' && CFG.api ? 'Kroger prices load within a day' : 'No prices yet: snap a flyer for bonus points')) : (s.addr || '');
@@ -440,6 +441,7 @@ function render() {
   }).join('');
   $('rStore').innerHTML = state.stores.map(function (s) { return '<option value="' + esc(s.k) + '">' + esc(s.name) + '</option>'; }).join('') + '<option value="other">Another store</option>';
   save();
+  if (keep) { var nb = document.querySelector('.store[data-store="' + (window.CSS && CSS.escape ? CSS.escape(keep.k) : keep.k) + '"]'); if (nb) { var d = nb.getBoundingClientRect().top - keep.top; if (Math.abs(d) > 1) window.scrollBy({ top: d, left: 0, behavior: 'instant' }); } }
 }
 
 // ---- events ----
@@ -462,6 +464,7 @@ document.addEventListener('click', function (e) {
   else if (t.dataset.morestores) { showAllStores = true; render(); }
   else if (t.dataset.store) {
     var k = t.dataset.store, on = state.stores.some(function (s) { return s.k === k; });
+    anchor = { k: k, top: t.getBoundingClientRect().top, until: Date.now() + 8000 };
     storeMsg = '';
     if (on) state.stores = state.stores.filter(function (s) { return s.k !== k; });
     else {
@@ -476,7 +479,7 @@ document.addEventListener('click', function (e) {
 $('add').addEventListener('submit', function (e) {
   e.preventDefault();
   var v = $('item').value.trim(); if (!v) return;
-  $('item').value = ''; pickerForText(v);
+  $('item').value = ''; hideSugg(); pickerForText(v);
 });
 $('locForm').addEventListener('submit', function (e) {
   e.preventDefault();
@@ -565,6 +568,7 @@ $('send').addEventListener('click', function () {
 });
 
 // ---- brand picker ----
+var pkFilterTimer = null;
 var pk = null, pkDlg = $('pick');
 function showDlg(d) { try { d.showModal(); } catch (err) { d.setAttribute('open', ''); } }
 function openPicker(o) {
@@ -604,6 +608,7 @@ function pkList() {
   var m = matches({ must: pkMust(), mine: null }, pk.results).list, f = pk.filter.toLowerCase();
   if (f) m = m.filter(function (x) { return (x.p.b + ' ' + x.p.d).toLowerCase().indexOf(f) > -1; });
   m.sort(function (a, b) { return clean(a.p.b).localeCompare(clean(b.p.b)) || a.n.q - b.n.q; });
+  if (!m.length && pk.filterBusy) return '<p class="status"><span class="spin" aria-hidden="true"></span>Looking for \u201c' + esc(pk.filter) + '\u201d on the shelves\u2026</p>';
   if (!m.length) return '<p class="status">' + (f ? 'No match for “' + esc(pk.filter) + '”. Try fewer letters, or scan its barcode.' : 'Nothing found on the shelves for this. Try a simpler name, or scan its barcode.') + '</p>';
   return m.slice(0, 40).map(function (x) {
     var p = x.p, c = cheapest(p), on = pk.mine && pk.mine.id === p.id;
@@ -623,6 +628,19 @@ pkDlg.addEventListener('click', function (e) {
 pkDlg.addEventListener('input', function (e) {
   if (e.target.id !== 'pkFilter') return;
   pk.filter = e.target.value; $('pkList').innerHTML = pkList();
+  clearTimeout(pkFilterTimer);
+  var f = pk.filter.trim(), me = pk;
+  if (f.length < 3) return;
+  pkFilterTimer = setTimeout(function () {
+    var base = mustWords(pkTerm()).slice(-1)[0] || '', q = (f + ' ' + base).trim().toLowerCase();
+    pk.filterBusy = true; $('pkList').innerHTML = pkList();
+    searchFor(q, '', function (prods) {
+      if (pk !== me) return;
+      var have = {}; (pk.results || []).forEach(function (p) { have[p.id] = 1; });
+      (prods || []).forEach(function (p) { if (!have[p.id]) { pk.results.push(p); have[p.id] = 1; } });
+      pk.filterBusy = false; $('pkList').innerHTML = pkList();
+    });
+  }, 250);
 });
 $('pkClose').addEventListener('click', function () { pkDlg.close(); });
 pkDlg.addEventListener('close', function () { pk = null; });
@@ -656,6 +674,78 @@ function pickerForText(text) {
   var vv = variantsFor(text);
   openPicker({ idx: -1, name: text, vars: vv && vv.vars, v: vv ? vv.v : -1, pref: 'any', typed: text });
 }
+
+// ---- type-ahead suggestions for the add box ----
+// Popular grocery brands, so brand names are suggested instantly while the shopper types.
+var BRANDS = ['Fairlife', 'Horizon Organic', 'Organic Valley', 'Lactaid', 'Silk', 'Oatly', 'Califia Farms', 'Almond Breeze', 'Planet Oat', 'Chobani', 'Oikos', 'Fage', 'Siggi’s', 'Yoplait', 'Dannon', 'Activia', 'Stonyfield', 'Tillamook', 'Kerrygold', 'Land O Lakes', 'Daisy', 'Philadelphia', 'Kraft', 'Velveeta', 'Sargento', 'Babybel', 'Eggland’s Best', 'Vital Farms', 'Pete and Gerry’s', 'Kroger', 'Private Selection', 'Simple Truth', 'Great Value', 'Publix', 'Kirkland Signature', 'Member’s Mark', 'Good & Gather', '365 Whole Foods Market', 'Nature’s Own', 'Dave’s Killer Bread', 'Sara Lee', 'Pepperidge Farm', 'Wonder', 'Thomas’', 'Arnold', 'Cheerios', 'General Mills', 'Kellogg’s', 'Post', 'Quaker', 'Nature Valley', 'Kind', 'Clif', 'RXBAR', 'Annie’s', 'Goldfish', 'Ritz', 'Triscuit', 'Wheat Thins', 'Cheez-It', 'Lay’s', 'Doritos', 'Tostitos', 'Pringles', 'Kettle Brand', 'SkinnyPop', 'Oreo', 'Chips Ahoy!', 'Nabisco', 'Keebler', 'Little Debbie', 'Barilla', 'Ronzoni', 'Rao’s', 'Prego', 'Ragu', 'Classico', 'Bertolli', 'Ben’s Original', 'Minute Rice', 'Mahatma', 'Zatarain’s', 'Old El Paso', 'McCormick', 'Lawry’s', 'Goya', 'Mission', 'Ortega', 'Hormel', 'Oscar Mayer', 'Boar’s Head', 'Hillshire Farm', 'Johnsonville', 'Jimmy Dean', 'Bob Evans', 'Tyson', 'Perdue', 'Butterball', 'Jennie-O', 'Smithfield', 'Applegate', 'Bush’s', 'Campbell’s', 'Progresso', 'Swanson', 'Hunt’s', 'Heinz', 'French’s', 'Hellmann’s', 'Duke’s', 'Hidden Valley', 'Ken’s', 'Skippy', 'Jif', 'Smucker’s', 'Nutella', 'Welch’s', 'Folgers', 'Maxwell House', 'Starbucks', 'Dunkin’', 'Café Bustelo', 'Community Coffee', 'Peet’s', 'Green Mountain', 'Lipton', 'Luzianne', 'Celestial Seasonings', 'Coca-Cola', 'Pepsi', 'Sprite', 'Dr Pepper', 'Gatorade', 'Powerade', 'BodyArmor', 'Tropicana', 'Simply', 'Minute Maid', 'Florida’s Natural', 'Capri Sun', 'Mott’s', 'LaCroix', 'Bubly', 'Dasani', 'Aquafina', 'Smartwater', 'Ben & Jerry’s', 'Häagen-Dazs', 'Breyers', 'Blue Bell', 'Talenti', 'Halo Top', 'Eggo', 'DiGiorno', 'Totino’s', 'Stouffer’s', 'Lean Cuisine', 'Healthy Choice', 'Marie Callender’s', 'Birds Eye', 'Green Giant', 'Ore-Ida', 'Pillsbury', 'Betty Crocker', 'Duncan Hines', 'Bisquick', 'King Arthur', 'Gold Medal', 'Domino', 'Crisco', 'Pam', 'Pompeian', 'Charmin', 'Cottonelle', 'Scott', 'Angel Soft', 'Quilted Northern', 'Bounty', 'Brawny', 'Viva', 'Kleenex', 'Puffs', 'Tide', 'Gain', 'Arm & Hammer', 'Downy', 'Dawn', 'Cascade', 'Finish', 'Clorox', 'Lysol', 'Ziploc', 'Glad', 'Hefty', 'Reynolds', 'Huggies', 'Pampers', 'Luvs', 'Gerber', 'Similac', 'Enfamil', 'Purina', 'Blue Buffalo', 'Pedigree', 'Meow Mix', 'Fancy Feast', 'Impossible', 'Beyond Meat', 'MorningStar Farms', 'Kraft Mac & Cheese', 'Hamburger Helper', 'Rice-A-Roni', 'Knorr', 'Idahoan', 'Stove Top', 'Sabra', 'Wholly Guacamole', 'Pace', 'Tostitos Salsa', 'Daisy Sour Cream', 'Cool Whip', 'Jell-O', 'Hershey’s', 'M&M’s', 'Reese’s', 'Snickers', 'Kit Kat', 'Nestlé', 'Ghirardelli', 'Toll House', 'Kodiak', 'Aunt Jemima', 'Pearl Milling Company', 'Mrs. Butterworth’s', 'Log Cabin', 'Bob’s Red Mill', 'Blue Diamond', 'Planters', 'Wonderful Pistachios', 'Sun-Maid', 'Dole', 'Del Monte', 'Chiquita', 'Driscoll’s', 'Earthbound Farm', 'Taylor Farms', 'Fresh Express', 'Bolthouse Farms', 'Cuties', 'Halos'];
+var sugItems = [], sugLive = [], sugTimer = null, sugSeq = 0, sugBusy = false, sugPick = -1;
+function squash(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function localSuggestions(q) {
+  var nq = squash(q); if (!nq) return [];
+  var starts = [], inside = [];
+  var add = function (o, label) { var n = squash(label); if (n.indexOf(nq) === 0) starts.push(o); else if (nq.length >= 3 && n.indexOf(nq) > -1) inside.push(o); };
+  CAT.forEach(function (c) { add({ kind: 'item', label: c.name, sub: 'Common item', c: c }, c.name); });
+  Object.keys(VARIANTS).forEach(function (k) { if (!CAT.some(function (c) { return squash(c.name) === squash(k); })) add({ kind: 'text', label: cap(k), sub: 'Pick the kind and brand' }, k); });
+  BRANDS.forEach(function (b) { add({ kind: 'brand', label: b, sub: 'Brand · see its products' }, b); });
+  return starts.concat(inside).slice(0, 6);
+}
+function renderSugg() {
+  var q = $('item').value.trim(), box = $('sugg');
+  if (!q) { box.hidden = true; box.innerHTML = ''; sugItems = []; return; }
+  sugItems = localSuggestions(q).concat(sugLive);
+  var h = sugItems.map(function (o, i) {
+    var pic = o.kind === 'product' ? (o.p.img ? '<img src="' + esc(o.p.img) + '" alt="" loading="lazy">' : '<span class="ph"></span>') : '<span class="ic" aria-hidden="true">' + (o.kind === 'brand' ? '★' : '+') + '</span>';
+    return '<li><button type="button" role="option" data-sug="' + i + '" class="sug' + (i === sugPick ? ' on' : '') + '">' + pic + '<span><b>' + esc(o.label) + '</b><small>' + esc(o.sub) + '</small></span>' + (o.price ? '<em>' + money(o.price) + '</em>' : '') + '</button></li>';
+  }).join('');
+  if (sugBusy) h += '<li class="sugnote"><span class="spin" aria-hidden="true"></span>Looking on the shelves…</li>';
+  h += '<li><button type="button" class="sug" data-sug="typed"><span class="ic" aria-hidden="true">+</span><span><b>Add “' + esc(q) + '”</b><small>Choose the kind and brand next</small></span></button></li>';
+  box.innerHTML = h; box.hidden = false;
+}
+function liveSuggest(q) {
+  clearTimeout(sugTimer); sugLive = []; sugBusy = false;
+  if (q.length < 3 || (!CFG.api && !DEMO)) { renderSugg(); return; }
+  var seq = ++sugSeq; sugBusy = true; renderSugg();
+  sugTimer = setTimeout(function () {
+    searchFor(q.toLowerCase(), '', function (prods) {
+      if (seq !== sugSeq) return;
+      var words = mustWords(q);
+      var hits = (prods || []).filter(function (p) { var d = (p.b + ' ' + p.d).toLowerCase(); return words.every(function (w) { return d.indexOf(w) > -1; }); });
+      hits.sort(function (a, b) { return (cheapest(a) || 1e9) - (cheapest(b) || 1e9); });
+      sugLive = hits.slice(0, 6).map(function (p) { return { kind: 'product', label: clean(p.b) || 'Product', sub: pname(p), p: p, price: cheapest(p) }; });
+      sugBusy = false; renderSugg();
+    });
+  }, 250);
+}
+function hideSugg() { $('sugg').hidden = true; sugPick = -1; }
+function useSuggestion(o) {
+  hideSugg(); $('item').value = ''; sugLive = [];
+  if (o === 'typed') return;
+  if (o.kind === 'item') return pickerForText(o.c.name);
+  if (o.kind === 'text') return pickerForText(o.label);
+  if (o.kind === 'brand') return openPicker({ idx: -1, name: o.label, title: o.label, vars: null, v: -1, pref: 'mine', term: o.label.toLowerCase().replace(/[’']/g, ''), must: [], typed: o.label });
+  var p = o.p, term = termFrom(p.d, p.b);
+  openPicker({ idx: -1, name: term, title: cap(clean(p.d)), vars: null, v: -1, pref: 'mine', term: term, must: mustWords(term).slice(-1), mine: { id: p.id, b: p.b, d: p.d, s: p.s, w: p.w, img: p.img }, fromScan: true });
+}
+$('item').addEventListener('input', function () { sugPick = -1; liveSuggest(this.value.trim()); });
+$('item').addEventListener('focus', function () { if (this.value.trim()) renderSugg(); });
+$('item').addEventListener('keydown', function (e) {
+  if ($('sugg').hidden || !sugItems.length) return;
+  if (e.key === 'ArrowDown') { sugPick = Math.min(sugItems.length - 1, sugPick + 1); renderSugg(); e.preventDefault(); }
+  else if (e.key === 'ArrowUp') { sugPick = Math.max(-1, sugPick - 1); renderSugg(); e.preventDefault(); }
+  else if (e.key === 'Escape') hideSugg();
+  else if (e.key === 'Enter' && sugPick > -1) { e.preventDefault(); useSuggestion(sugItems[sugPick]); }
+});
+$('sugg').addEventListener('mousedown', function (e) { e.preventDefault(); }); // keep focus while tapping
+$('sugg').addEventListener('click', function (e) {
+  var b = e.target.closest('[data-sug]'); if (!b) return;
+  if (b.dataset.sug === 'typed') { var v = $('item').value.trim(); hideSugg(); $('item').value = ''; if (v) pickerForText(v); return; }
+  useSuggestion(sugItems[+b.dataset.sug]);
+});
+document.addEventListener('click', function (e) {
+  if (!e.target.closest('#add')) hideSugg();
+  var a = e.target.closest('a[href="#listCard"], a[href="#storesCard"]');
+  if (a) { e.preventDefault(); var to = document.querySelector(a.getAttribute('href')); if (to) to.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+});
 
 // ---- barcode scanner ----
 var scanDlg = $('scan'), qr = null, scanFor = -1, scanBusy = false;
