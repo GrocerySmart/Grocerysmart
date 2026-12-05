@@ -10,7 +10,7 @@ Live site: https://grocerysmart.github.io/Grocerysmart/ (preview with sample pri
 | --- | --- | --- |
 | Website | This repository, published by GitHub Pages | The app shoppers use. Lists and stores are saved on the shopper's own phone; no account needed. |
 | Store finder | OpenStreetMap (Overpass API) + Zippopotam.us | Finds grocery stores of every chain near a ZIP code or location. |
-| Price service | `apps-script/Code.gs`, in the "GrocerySmart Prices" Google Sheet | Serves prices, saves receipt photos to Drive, refreshes Kroger-family prices every morning. |
+| Price service | `apps-script/Code.gs`, a standalone Apps Script project (grocerysmart.help@gmail.com) that uses the "GrocerySmart Prices" Google Sheet | Serves prices, saves receipt photos to Drive, refreshes Kroger-family prices every morning. |
 | Item list | `catalog.js` (and the Catalog tab in the sheet) | The items GrocerySmart compares. Keep ids the same in both. |
 | Settings | `config.js` | `api` = the price service's web app address. |
 
@@ -20,9 +20,9 @@ Live site: https://grocerysmart.github.io/Grocerysmart/ (preview with sample pri
 - **Walmart:** to be added through Walmart's affiliate API once approved.
 
 ## Setting up the price service (one time)
-1. Create a Google Sheet named **GrocerySmart Prices**.
-2. Extensions → Apps Script. Replace the code with `apps-script/Code.gs`, save.
-3. Reload the sheet. Use the **GrocerySmart** menu: *Set up this sheet*, then *Enter Kroger keys* (paste them there yourself; never put them in this repository).
-4. In Apps Script: Deploy → New deployment → Web app → Execute as **Me**, access **Anyone** → Deploy. Copy the web app address into `config.js` as `api`.
+1. Create a Google Sheet named **GrocerySmart Prices** and put its ID in `SHEET_ID` at the top of `apps-script/Code.gs`.
+2. At script.google.com, create a new project, paste in `apps-script/Code.gs`, save, and run `setup`.
+3. Project Settings → Script Properties: add `KROGER_ID` and `KROGER_SECRET` (paste them there yourself; never put them in this repository). Run `testKroger`.
+4. Deploy → New deployment → Web app → Execute as **Me**, access **Anyone** → Deploy. Copy the web app address into `config.js` as `api`.
 
 Prices are estimates; stores can change them at any time.

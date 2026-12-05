@@ -1,5 +1,6 @@
 /**
- * GrocerySmart price service (Google Apps Script, bound to the "GrocerySmart Prices" Google Sheet).
+ * GrocerySmart price service (a standalone Google Apps Script project that uses the
+ * "GrocerySmart Prices" Google Sheet, whose ID is in SHEET_ID below).
  *
  * What it does:
  *  - Serves prices to the website (doGet ?action=prices).
@@ -8,9 +9,14 @@
  *  - Every morning, refreshes Kroger-family prices from Kroger's public API for the
  *    stores shoppers have actually picked (refreshKroger).
  *
- * Kroger keys are NEVER written in this file. Use the menu GrocerySmart > Enter Kroger keys,
- * which stores them in this script's private settings (Script Properties).
+ * Kroger keys are NEVER written in this file. Add them in the Apps Script editor:
+ * Project Settings (gear) > Script Properties > Add script property:
+ *   KROGER_ID = your Client ID, KROGER_SECRET = your Client Secret.
+ * Then run testKroger to check them.
  */
+
+var SHEET_ID = '1IdjoTDhU-gdCwTErwpbGJdvVVUWgO0Y4VII1iNcp6zs';
+function ss_() { return SpreadsheetApp.openById(SHEET_ID); }
 
 var CATALOG = [
   ['milk','Whole milk','gal',1,'whole milk gallon'],
@@ -45,17 +51,10 @@ var SHEETS = {
   Catalog:  ['itemId','name','unit','amountOnList','krogerSearch']
 };
 
-// ---------- menu & setup ----------
-function onOpen() {
-  SpreadsheetApp.getUi().createMenu('GrocerySmart')
-    .addItem('1. Set up this sheet', 'setup')
-    .addItem('2. Enter Kroger keys', 'setKrogerKeys')
-    .addItem('3. Refresh Kroger prices now', 'refreshKroger')
-    .addToUi();
-}
-
+// ---------- setup ----------
+// Run once from the editor: creates the tabs, the receipts folder and the daily 5 am refresh.
 function setup() {
-  var ss = SpreadsheetApp.getActive();
+  var ss = ss_();
   Object.keys(SHEETS).forEach(function (name) {
     var sh = ss.getSheetByName(name) || ss.insertSheet(name);
     if (sh.getLastRow() === 0) { sh.appendRow(SHEETS[name]); sh.setFrozenRows(1); }
@@ -69,18 +68,13 @@ function setup() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'refreshKroger') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('refreshKroger').timeBased().everyDays(1).atHour(5).create();
   var def = ss.getSheetByName('Sheet1'); if (def && ss.getSheets().length > 1 && def.getLastRow() === 0) ss.deleteSheet(def);
-  SpreadsheetApp.getUi().alert('GrocerySmart is set up. Next: GrocerySmart > Enter Kroger keys.');
+  Logger.log('GrocerySmart is set up.');
 }
 
-function setKrogerKeys() {
-  var ui = SpreadsheetApp.getUi();
-  var id = ui.prompt('Kroger Client ID', 'Paste the Client ID from developer.kroger.com', ui.ButtonSet.OK_CANCEL);
-  if (id.getSelectedButton() !== ui.Button.OK) return;
-  var secret = ui.prompt('Kroger Client Secret', 'Paste the Client Secret from developer.kroger.com', ui.ButtonSet.OK_CANCEL);
-  if (secret.getSelectedButton() !== ui.Button.OK) return;
-  PropertiesService.getScriptProperties().setProperties({ KROGER_ID: id.getResponseText().trim(), KROGER_SECRET: secret.getResponseText().trim() });
-  try { krogerToken_(true); ui.alert('Kroger keys saved and working.'); }
-  catch (e) { ui.alert('Saved, but Kroger rejected them: ' + e.message + '\nCheck the keys and try again.'); }
+// Run after adding KROGER_ID and KROGER_SECRET in Project Settings > Script Properties.
+function testKroger() {
+  krogerToken_(true);
+  Logger.log('Kroger keys work.');
 }
 
 // ---------- web app ----------
@@ -108,7 +102,7 @@ function doGet(e) {
 function doPost(e) {
   var body = {};
   try { body = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false }); }
-  var ss = SpreadsheetApp.getActive();
+  var ss = ss_();
   if (body.action === 'request') {
     ss.getSheetByName('Requests').appendRow([new Date(), String(body.name || '').slice(0, 80), String(body.zip || '').slice(0, 5)]);
     return json_({ ok: true });
@@ -129,12 +123,12 @@ function doPost(e) {
 
 // ---------- stores ----------
 function rows_(name) {
-  var sh = SpreadsheetApp.getActive().getSheetByName(name);
+  var sh = ss_().getSheetByName(name);
   return sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
 }
 
 function trackStores_(stores) {
-  var sh = SpreadsheetApp.getActive().getSheetByName('Stores');
+  var sh = ss_().getSheetByName('Stores');
   var data = rows_('Stores'), index = {};
   data.forEach(function (r, i) { index[String(r[0])] = i + 2; });
   var now = new Date();
@@ -190,7 +184,7 @@ function eval_(frac) { var p = frac.split('/'); return +p[0] / +p[1]; }
 function refreshKroger() {
   var started = Date.now(), tok;
   try { tok = krogerToken_(); } catch (e) { Logger.log(e.message); return; }
-  var ss = SpreadsheetApp.getActive(), storeSh = ss.getSheetByName('Stores'), priceSh = ss.getSheetByName('Prices');
+  var ss = ss_(), storeSh = ss.getSheetByName('Stores'), priceSh = ss.getSheetByName('Prices');
   var monthAgo = Date.now() - 30 * 864e5, today = new Date(new Date().toDateString());
   var stores = rows_('Stores').map(function (r, i) { return { row: i + 2, r: r }; })
     .filter(function (x) { return x.r[1] === 'kroger' && x.r[6] && new Date(x.r[6]).getTime() > monthAgo && !(x.r[7] && new Date(x.r[7]) >= today); })
@@ -231,7 +225,7 @@ function refreshKroger() {
 
 // Keeps the Prices sheet small: drops Kroger rows older than 14 days.
 function pruneOld_() {
-  var sh = SpreadsheetApp.getActive().getSheetByName('Prices'), data = rows_('Prices');
+  var sh = ss_().getSheetByName('Prices'), data = rows_('Prices');
   var cut = Date.now() - 14 * 864e5;
   var keep = data.filter(function (r) { return r[4] !== 'kroger' || new Date(r[5]).getTime() > cut; });
   if (keep.length === data.length) return;
