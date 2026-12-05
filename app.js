@@ -84,7 +84,7 @@ function findStores() {
   };
   var first = function (ps) { return new Promise(function (ok, no) { var n = ps.length; ps.forEach(function (p) { p.then(ok, function () { if (--n === 0) no(new Error('map')); }); }); }); };
   var slow = setTimeout(function () { $('stores').innerHTML = '<p class="status">Still searching. The first search in a new area can take up to a minute.</p>'; }, 8000);
-  (cached && Date.now() - cached.t < 7 * 864e5 ? Promise.resolve(cached.j) : first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]).catch(function () { return new Promise(function (ok) { setTimeout(ok, 4000); }).then(function () { return first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]); }); }))
+  (cached && Date.now() - cached.t < 30 * 864e5 ? Promise.resolve(cached.j) : first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]).catch(function () { return new Promise(function (ok) { setTimeout(ok, 4000); }).then(function () { return first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]); }); }))
     .then(function (j) {
       clearTimeout(slow);
       try { localStorage.setItem(ck, JSON.stringify({ t: Date.now(), j: j })); } catch (e) {}
@@ -114,6 +114,7 @@ function findStores() {
     })
     .catch(function () {
       clearTimeout(slow);
+      if (state.stores.length) { setNote('Showing your saved stores. The store map is busy, so the nearby list will refresh later.'); loadPrices(); return; }
       setNote('The store map is busy right now. Try again in a minute.');
       $('stores').innerHTML = '<p class="status">Couldn’t load stores. Tap “Find stores” to try again.</p>';
     });
@@ -288,6 +289,7 @@ $('send').addEventListener('click', function () {
 if (state.zip) $('zip').value = state.zip;
 if (DEMO && !state.here) { state.zip = '30024'; $('zip').value = '30024'; }
 render();
+if (state.stores.length) loadPrices(); // show saved stores' prices right away
 if (state.here) findStores(); else if (state.zip) findByZip(state.zip);
 else setNote('Enter your ZIP code to find grocery stores near you.' + (DEMO ? ' Preview mode: prices are samples, not real.' : ''));
 })();
