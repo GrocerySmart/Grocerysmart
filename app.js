@@ -53,7 +53,7 @@ function mustWords(name) {
 }
 function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
 function clean(s) { return String(s || '').replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim(); }
-function pname(p) { return clean(p.d).replace(/\s*-?\s*\b(\d+(\.\d+)?\s*(fl\.?\s*oz|oz|lb|lbs|ct|gal|qt|pk|count))\.?$/i, '').replace(/\s*-\s*$/, '') + (p.s ? ', ' + p.s : ''); }
+function pname(p) { return clean(p.d).replace(/\s*-?\s*\b(\d+(\.\d+)?\s*(fl\.?\s*oz|oz|lb|lbs|ct|gal|qt|pk|count))\.?$/i, '').replace(/[\s,\-]+$/, '') + (p.s ? ', ' + p.s : ''); }
 function variantsFor(text) {
   var t = ' ' + String(text || '').toLowerCase().replace(/[^a-z0-9% ]/g, ' ') + ' ';
   var key = Object.keys(VARIANTS).filter(function (k) { return t.indexOf(' ' + k) > -1; })[0];
