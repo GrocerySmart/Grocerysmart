@@ -19,28 +19,28 @@ var SHEET_ID = '1IdjoTDhU-gdCwTErwpbGJdvVVUWgO0Y4VII1iNcp6zs';
 function ss_() { return SpreadsheetApp.openById(SHEET_ID); }
 
 var CATALOG = [
-  ['milk','Whole milk','gal',1,'whole milk gallon'],
-  ['milk2','2% milk','gal',1,'2% reduced fat milk gallon'],
-  ['eggs','Large eggs','dozen',1,'large white eggs 12 ct'],
-  ['bread','Whole wheat bread','oz',20,'100% whole wheat bread'],
-  ['butter','Butter','lb',1,'salted butter 4 sticks'],
-  ['cheese','Shredded cheddar','oz',8,'shredded mild cheddar cheese'],
-  ['yogurt','Plain yogurt','oz',32,'plain yogurt 32 oz'],
-  ['bananas','Bananas','lb',2,'bananas'],
-  ['apples','Gala apples','lb',3,'gala apples'],
-  ['potatoes','Russet potatoes','lb',5,'russet potatoes 5 lb'],
-  ['onions','Yellow onions','lb',3,'yellow onions 3 lb'],
-  ['chicken','Chicken breast','lb',2,'boneless skinless chicken breast'],
-  ['beef','Ground beef 80/20','lb',1,'ground beef 80% lean'],
-  ['rice','Long grain rice','lb',5,'long grain white rice'],
-  ['pasta','Spaghetti','lb',1,'spaghetti pasta 16 oz'],
-  ['cereal','Cheerios','oz',18,'cheerios'],
-  ['oats','Old fashioned oats','oz',42,'old fashioned oats'],
-  ['pb','Peanut butter','oz',40,'creamy peanut butter'],
-  ['coffee','Ground coffee','oz',30,'ground coffee medium roast'],
-  ['oj','Orange juice','gal',0.40625,'orange juice 52 oz'],
-  ['beans','Black beans, canned','oz',15,'black beans 15 oz can'],
-  ['tp','Toilet paper','roll',12,'toilet paper 12 rolls']
+  ['milk','Whole milk','gal',1,'whole milk gallon','milk'],
+  ['milk2','2% milk','gal',1,'2% reduced fat milk gallon','milk'],
+  ['eggs','Large eggs','dozen',1,'large white eggs 12 ct','egg'],
+  ['bread','Whole wheat bread','oz',20,'100% whole wheat bread','bread'],
+  ['butter','Butter','lb',1,'salted butter 4 sticks','butter'],
+  ['cheese','Shredded cheddar','oz',8,'shredded mild cheddar cheese','cheddar'],
+  ['yogurt','Plain yogurt','oz',32,'plain yogurt 32 oz','yogurt'],
+  ['bananas','Bananas','lb',2,'bananas','banana'],
+  ['apples','Gala apples','lb',3,'gala apples','apple'],
+  ['potatoes','Russet potatoes','lb',5,'russet potatoes 5 lb','potato'],
+  ['onions','Yellow onions','lb',3,'yellow onions 3 lb','onion'],
+  ['chicken','Chicken breast','lb',2,'boneless skinless chicken breast','chicken'],
+  ['beef','Ground beef 80/20','lb',1,'ground beef 80% lean','beef'],
+  ['rice','Long grain rice','lb',5,'long grain white rice','rice'],
+  ['pasta','Spaghetti','lb',1,'spaghetti pasta 16 oz','spaghetti'],
+  ['cereal','Cheerios','oz',18,'cheerios','cheerios'],
+  ['oats','Old fashioned oats','oz',42,'old fashioned oats','oat'],
+  ['pb','Peanut butter','oz',40,'creamy peanut butter','peanut'],
+  ['coffee','Ground coffee','oz',30,'ground coffee medium roast','coffee'],
+  ['oj','Orange juice','gal',0.40625,'orange juice 52 oz','orange'],
+  ['beans','Black beans, canned','oz',15,'black beans 15 oz can','black bean'],
+  ['tp','Toilet paper','roll',12,'toilet paper 12 rolls','toilet']
 ];
 
 var SHEETS = {
@@ -48,7 +48,7 @@ var SHEETS = {
   Stores:   ['storeKey','chain','name','lat','lon','krogerLocationId','lastRequested','lastRefreshed'],
   Receipts: ['received','storeKey','storeName','chain','zip','photo','status'],
   Requests: ['received','item','zip'],
-  Catalog:  ['itemId','name','unit','amountOnList','krogerSearch']
+  Catalog:  ['itemId','name','unit','amountOnList','krogerSearch','mustContain']
 };
 
 // ---------- setup ----------
@@ -60,7 +60,7 @@ function setup() {
     if (sh.getLastRow() === 0) { sh.appendRow(SHEETS[name]); sh.setFrozenRows(1); }
   });
   var cat = ss.getSheetByName('Catalog');
-  if (cat.getLastRow() < 2) cat.getRange(2, 1, CATALOG.length, 5).setValues(CATALOG);
+  if (cat.getLastRow() < 2) cat.getRange(2, 1, CATALOG.length, 6).setValues(CATALOG);
   var props = PropertiesService.getScriptProperties();
   if (!props.getProperty('RECEIPT_FOLDER')) {
     props.setProperty('RECEIPT_FOLDER', DriveApp.createFolder('GrocerySmart Receipts').getId());
@@ -189,7 +189,7 @@ function refreshKroger() {
   var stores = rows_('Stores').map(function (r, i) { return { row: i + 2, r: r }; })
     .filter(function (x) { return x.r[1] === 'kroger' && x.r[6] && new Date(x.r[6]).getTime() > monthAgo && !(x.r[7] && new Date(x.r[7]) >= today); })
     .sort(function (a, b) { return new Date(a.r[7] || 0) - new Date(b.r[7] || 0); });
-  var cat = rows_('Catalog');
+  var cat = CATALOG;
   for (var i = 0; i < stores.length; i++) {
     if (Date.now() - started > 4.5 * 60 * 1000) break; // finish the rest on the next run
     var st = stores[i], loc = st.r[5];
@@ -212,6 +212,8 @@ function refreshKroger() {
           var pr = it.price || {}, price = pr.promo > 0 ? pr.promo : pr.regular;
           var amt = amountIn_(it.size, c[2]);
           if (!(price > 0 && amt > 0)) return;
+          if (amt < c[3] * 0.5 || amt > c[3] * 3) return; // compare similar sizes only
+          if (String(prod.description || '').toLowerCase().indexOf(c[5]) < 0) return; // must be the right product
           if (!best || price / amt < best.price / best.amt) best = { price: price, amt: amt, desc: prod.description + ' ' + it.size };
         });
       });
@@ -231,4 +233,14 @@ function pruneOld_() {
   if (keep.length === data.length) return;
   sh.getRange(2, 1, Math.max(data.length, 1), 7).clearContent();
   if (keep.length) sh.getRange(2, 1, keep.length, 7).setValues(keep);
+}
+
+// Re-fetches Kroger prices now, replacing today's Kroger rows (use after changing the matching rules).
+function rerunKroger() {
+  var ss = ss_(), storeSh = ss.getSheetByName('Stores'), priceSh = ss.getSheetByName('Prices');
+  var stores = rows_('Stores');
+  stores.forEach(function (r, i) { if (r[1] === 'kroger') storeSh.getRange(i + 2, 8).setValue(''); });
+  var data = rows_('Prices'), keep = data.filter(function (r) { return r[4] !== 'kroger'; });
+  if (data.length) { priceSh.getRange(2, 1, data.length, 7).clearContent(); if (keep.length) priceSh.getRange(2, 1, keep.length, 7).setValues(keep); }
+  refreshKroger();
 }
