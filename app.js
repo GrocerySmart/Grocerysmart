@@ -223,7 +223,7 @@ function findByZip(zip) {
 }
 var NOT_GROCERY = /pharmacy|fuel|gas station|liquor|wine|home improvement|outlet|tire|auto|lumber|supply|furniture|hardware|vape|tobacco|smoke shop|car wash/i;
 var SNAPSHOTS = [{ file: 'stores-atl.json', box: [33.45, -84.85, 34.45, -83.65] }]; // instant store lists (launch area)
-var busyFind = false, noteExtra = '', userAsked = false;
+var busyFind = false, noteExtra = '', userAsked = false, storeMsg = '', showAllStores = false, loadingStores = {};
 // After a search the shopper started, bring their stores into view and highlight them.
 function revealStores() {
   var c = $('storesCard'); if (!c) return;
@@ -296,6 +296,7 @@ function snapshotStores(h) {
 }
 function findStores() {
   var h = state.here; if (!h) return;
+  showAllStores = false; storeMsg = '';
   searching(true);
   setNote('Searching for grocery stores near ' + h.label + '\u2026');
   searchingCard('This usually takes a few seconds.');
@@ -357,8 +358,8 @@ function loadPrices() {
   var payload = state.stores.map(function (s) { return { k: s.k, c: s.chain, n: s.name, lat: s.lat, lon: s.lon }; });
   fetch(CFG.api + '?action=prices&stores=' + encodeURIComponent(JSON.stringify(payload)))
     .then(function (r) { return r.json(); })
-    .then(function (j) { if (j && j.prices) Object.keys(j.prices).forEach(function (k) { prices[k] = j.prices[k]; }); render(); })
-    .catch(function () { render(); });
+    .then(function (j) { if (j && j.prices) Object.keys(j.prices).forEach(function (k) { prices[k] = j.prices[k]; }); loadingStores = {}; render(); })
+    .catch(function () { loadingStores = {}; render(); });
 }
 function offers(item) {
   var out = [];
@@ -401,12 +402,15 @@ function render() {
   var keys = state.stores.map(function (s) { return s.k; });
   var list = state.nearby.length ? state.nearby.slice() : [];
   state.stores.forEach(function (s) { if (!list.some(function (n) { return n.k === s.k; })) list.unshift(s); });
+  var hidden = 0;
+  if (!showAllStores && list.length > 10) { var shown = list.filter(function (s, i) { return i < 10 || keys.indexOf(s.k) > -1; }); hidden = list.length - shown.length; list = shown; }
   $('stores').innerHTML = list.length ? list.map(function (s) {
     var on = keys.indexOf(s.k) > -1, any = prices[s.k] && Object.keys(prices[s.k]).length;
-    var srcLine = on ? (any ? SRC[prices[s.k][Object.keys(prices[s.k])[0]].src] || 'Shopper receipts' : (s.chain === 'kroger' && CFG.api ? 'Kroger prices load within a day' : 'No prices yet: snap a flyer for bonus points')) : (s.addr || '');
+    var srcLine = on && loadingStores[s.k] && !any ? 'Loading prices\u2026' : on ? (any ? SRC[prices[s.k][Object.keys(prices[s.k])[0]].src] || 'Shopper receipts' : (s.chain === 'kroger' && CFG.api ? 'Kroger prices load within a day' : 'No prices yet: snap a flyer for bonus points')) : (s.addr || '');
     return '<button class="store" type="button" data-store="' + esc(s.k) + '" aria-pressed="' + on + '"><span class="dot"></span><span><b>' + esc(s.name) + '</b><small>' + esc(srcLine) + '</small></span><span class="mi">' + (s.mi != null ? s.mi.toFixed(1) + ' mi' : '') + '</span></button>';
-  }).join('') : '<p class="status">Enter your ZIP code at the top, or tap “Use my location”.</p>';
-  $('pickCount').textContent = state.stores.length + ' of 3 picked.';
+  }).join('') + (hidden ? '<button type="button" class="btn alt morestores" data-morestores="1">Show ' + hidden + ' more stores</button>' : '') : '<p class="status">Enter your ZIP code at the top, or tap “Use my location”.</p>';
+  $('pickCount').textContent = (state.stores.length ? state.stores.length + ' of 3 picked. ' : '') + 'Tap a store to add or remove it.';
+  $('storeMsg').textContent = storeMsg; $('storeMsg').hidden = !storeMsg;
 
   var split = 0, tot = {}, counted = 0;
   state.stores.forEach(function (s) { tot[s.k] = { sum: 0, miss: 0 }; });
@@ -455,15 +459,18 @@ document.addEventListener('click', function (e) {
     if (before && !found[fkey(sl.term, sp.id)]) found[fkey(sl.term, sp.id)] = before; // already have its prices
     render();
   }
+  else if (t.dataset.morestores) { showAllStores = true; render(); }
   else if (t.dataset.store) {
     var k = t.dataset.store, on = state.stores.some(function (s) { return s.k === k; });
+    storeMsg = '';
     if (on) state.stores = state.stores.filter(function (s) { return s.k !== k; });
     else {
       var st = state.nearby.filter(function (s) { return s.k === k; })[0]; if (!st) return;
-      if (state.stores.length >= 3) state.stores.shift();
-      state.stores.push(st);
+      if (state.stores.length >= 3) { storeMsg = 'You can compare up to 3 stores. Tap a checked store to remove it, then pick this one.'; render(); return; }
+      state.stores.push(st); loadingStores[k] = 1;
     }
-    save(); loadPrices();
+    save(); render(); // show the change right away; prices fill in when they arrive
+    loadPrices();
   }
 });
 $('add').addEventListener('submit', function (e) {
