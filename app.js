@@ -67,9 +67,18 @@ function findStores() {
     'nwr["shop"~"^(supermarket|wholesale|grocery)$"](around:' + r + ',' + h.lat + ',' + h.lon + ');' +
     'nwr["shop"="department_store"]["brand"~"Walmart|Target"](around:' + r + ',' + h.lat + ',' + h.lon + ');' +
     ');out center tags 120;';
-  fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
-    .then(function (res) { if (!res.ok) throw new Error('map'); return res.json(); })
+  var ck = 'gs-stores-' + h.lat.toFixed(2) + ',' + h.lon.toFixed(2), cached = null;
+  try { cached = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
+  var ask = function (url) {
+    return fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+      .then(function (res) { if (!res.ok) throw new Error('map'); return res.json(); });
+  };
+  var first = function (ps) { return new Promise(function (ok, no) { var n = ps.length; ps.forEach(function (p) { p.then(ok, function () { if (--n === 0) no(new Error('map')); }); }); }); };
+  var slow = setTimeout(function () { $('stores').innerHTML = '<p class="status">Still searching. The first search in a new area can take up to a minute.</p>'; }, 8000);
+  (cached && Date.now() - cached.t < 7 * 864e5 ? Promise.resolve(cached.j) : first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]))
     .then(function (j) {
+      clearTimeout(slow);
+      try { localStorage.setItem(ck, JSON.stringify({ t: Date.now(), j: j })); } catch (e) {}
       var seen = {};
       state.nearby = (j.elements || []).map(function (e) {
         var t = e.tags || {}, lat = e.lat || (e.center && e.center.lat), lon = e.lon || (e.center && e.center.lon);
@@ -80,13 +89,16 @@ function findStores() {
         .sort(function (a, b) { return a.mi - b.mi; }).slice(0, 30);
       if (!state.stores.length) {
         var picked = [], chains = {};
-        state.nearby.forEach(function (s) { if (picked.length < 3 && !chains[s.chain]) { chains[s.chain] = 1; picked.push(s); } });
+        var pick = function (s) { if (picked.length < 3 && !chains[s.chain]) { chains[s.chain] = 1; picked.push(s); } };
+        state.nearby.forEach(function (s) { if (s.chain !== 'other') pick(s); }); // well-known chains first
+        state.nearby.forEach(pick);
         state.stores = picked;
       }
       setNote(state.nearby.length + ' grocery stores within 10 miles of ' + h.label + '.' + (DEMO ? ' Preview mode: prices are samples, not real.' : ''));
       save(); loadPrices();
     })
     .catch(function () {
+      clearTimeout(slow);
       setNote('The store map is busy right now. Try again in a minute.');
       $('stores').innerHTML = '<p class="status">Couldn’t load stores. Tap “Find stores” to try again.</p>';
     });
