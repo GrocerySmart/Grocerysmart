@@ -62,13 +62,21 @@ function findStores() {
   var h = state.here; if (!h) return;
   setNote('Finding grocery stores near ' + h.label + '…');
   $('stores').innerHTML = '<p class="status">Searching the map for stores…</p>';
-  var r = 16000;
-  var q = '[out:json][timeout:25];(' +
-    'nwr["shop"~"^(supermarket|wholesale|grocery)$"](around:' + r + ',' + h.lat + ',' + h.lon + ');' +
-    'nwr["shop"="department_store"]["brand"~"Walmart|Target"](around:' + r + ',' + h.lat + ',' + h.lon + ');' +
-    'nwr["brand"~"^(Kroger|Publix|Aldi|ALDI|Walmart|Costco|Lidl|Sprouts Farmers Market|Whole Foods Market|Food Lion|Harris Teeter|H-E-B|Safeway|Meijer|Wegmans|Ingles)$"]["amenity"!~"."]["shop"!~"^(chemist|pharmacy|fuel|car_wash)$"](around:' + r + ',' + h.lat + ',' + h.lon + ');' +
+  var r = 14000;
+  var a = '(around:' + r + ',' + h.lat + ',' + h.lon + ');';
+  var q = '[out:json][timeout:60];(' +
+    'nwr["shop"~"^(supermarket|wholesale|grocery)$"]' + a +
+    'nwr["shop"="department_store"]["brand"~"Walmart|Target"]' + a +
+    'nwr["brand"="Kroger"]["amenity"!~"."]' + a +
+    'nwr["brand"="Publix"]["amenity"!~"."]' + a +
+    'nwr["brand"="Aldi"]["amenity"!~"."]' + a +
+    'nwr["brand"="ALDI"]["amenity"!~"."]' + a +
+    'nwr["brand"="Walmart"]["amenity"!~"."]' + a +
+    'nwr["brand"="Costco"]["amenity"!~"."]' + a +
+    'nwr["brand"="Harris Teeter"]["amenity"!~"."]' + a +
+    'nwr["brand"="Food Lion"]["amenity"!~"."]' + a +
     ');out center tags 120;';
-  var ck = 'gs-stores2-' + h.lat.toFixed(2) + ',' + h.lon.toFixed(2), cached = null;
+  var ck = 'gs-stores3-' + h.lat.toFixed(2) + ',' + h.lon.toFixed(2), cached = null;
   try { cached = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
   var ask = function (url) {
     return fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
@@ -76,7 +84,7 @@ function findStores() {
   };
   var first = function (ps) { return new Promise(function (ok, no) { var n = ps.length; ps.forEach(function (p) { p.then(ok, function () { if (--n === 0) no(new Error('map')); }); }); }); };
   var slow = setTimeout(function () { $('stores').innerHTML = '<p class="status">Still searching. The first search in a new area can take up to a minute.</p>'; }, 8000);
-  (cached && Date.now() - cached.t < 7 * 864e5 ? Promise.resolve(cached.j) : first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]))
+  (cached && Date.now() - cached.t < 7 * 864e5 ? Promise.resolve(cached.j) : first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]).catch(function () { return new Promise(function (ok) { setTimeout(ok, 4000); }).then(function () { return first([ask('https://overpass-api.de/api/interpreter'), ask('https://overpass.kumi.systems/api/interpreter')]); }); }))
     .then(function (j) {
       clearTimeout(slow);
       try { localStorage.setItem(ck, JSON.stringify({ t: Date.now(), j: j })); } catch (e) {}
