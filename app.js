@@ -160,7 +160,7 @@ function view(l) {
   var it = byId[l.id];
   if (it && !l.term) {
     return { cat: true, name: it.name, amt: it.amt, ref: it.std, per: function (u) { return unitTxt(u, it.unit); },
-      of: offers(it).map(function (o) { return { s: o.s, unit: o.unit, price: o.unit * it.std, src: o.src, t: o.t, regUnit: o.unit }; }) };
+      of: offers(it).map(function (o) { return { s: o.s, unit: o.unit, price: o.unit * it.std, src: o.src, t: o.t, regUnit: o.regUnit || o.unit }; }) };
   }
   var amt = l.pref === 'mine' && l.mine ? 'Your brand: ' + clean(l.mine.b || l.mine.d) + (l.mine.s ? ', ' + l.mine.s : '') : l.pref === 'store' ? 'Store brand' : 'Any brand, cheapest';
   var ids = l.mine && l.mine.id ? l.mine.id : '', f = found[fkey(l.term, ids)];
@@ -290,6 +290,7 @@ function samplePrices() {
       if (s.chain === 'other' && ci % 4 === 1) return;
       var wobble = 1 + (((ci * 7 + si * 3) % 9) - 4) / 100;
       prices[s.k][c.id] = { p: base[c.id] * m * wobble * c.std, a: c.std, src: 'sample', t: new Date(Date.now() - ((ci + si) % 5) * 864e5).toISOString() };
+      if ((ci + si) % 4 === 0) prices[s.k][c.id].r = prices[s.k][c.id].p * 1.25; // a few sample sales
     });
   });
 }
@@ -306,7 +307,7 @@ function offers(item) {
   var out = [];
   state.stores.forEach(function (s) {
     var e = prices[s.k] && prices[s.k][item.id];
-    if (e && e.p > 0 && e.a > 0) out.push({ s: s, unit: e.p / e.a, src: e.src, t: e.t });
+    if (e && e.p > 0 && e.a > 0) out.push({ s: s, unit: e.p / e.a, src: e.src, t: e.t, regUnit: (e.r > e.p ? e.r : e.p) / e.a });
   });
   return out.sort(function (a, b) { return a.unit - b.unit; });
 }
@@ -328,7 +329,7 @@ function render() {
       : l.pref === 'mine' ? 'Your brand isn’t on the shelf at your stores right now.'
       : v.any ? 'Not in stock at your stores right now.' : 'No match on the shelves. Tap “Change” to try a simpler name.';
     var tag = best
-      ? '<div class="tag"><span class="st">' + esc(best.s.name) + '</span><span class="pr">' + money(v.cat ? best.unit * v.ref * l.q : best.price * l.q) + '</span><br><span class="un">' + v.per(best.unit) + ' · ' + esc(ago(best.t)) + '</span>' + (best.x ? '<span class="pd">' + esc(pname(best.x.p)) + '</span>' : '') + '</div>'
+      ? '<div class="tag"><span class="st">' + esc(best.s.name) + '</span><span class="pr">' + money(v.cat ? best.unit * v.ref * l.q : best.price * l.q) + '</span><br><span class="un">' + v.per(best.unit) + ' · ' + esc(ago(best.t)) + '</span>' + (best.regUnit > best.unit * 1.01 ? '<span class="sale">On sale · usually ' + money(best.regUnit * (v.cat ? v.ref : best.x.n.q) * l.q) + '</span>' : '') + (best.x ? '<span class="pd">' + esc(pname(best.x.p)) + '</span>' : '') + '</div>'
       : '<div class="tag none"><span class="un">' + none + '</span></div>';
     var missing = best ? state.stores.filter(function (s) { return !of.some(function (o) { return o.s.k === s.k; }); }) : [];
     var oth = of.slice(1).map(function (o) { return '<span>' + esc(o.s.name) + ' <b>' + v.per(o.unit) + '</b></span>'; })

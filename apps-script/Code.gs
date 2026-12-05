@@ -46,7 +46,7 @@ var CATALOG = [
 ];
 
 var SHEETS = {
-  Prices:   ['storeKey','itemId','price','amount','source','updated','note'],
+  Prices:   ['storeKey','itemId','price','amount','source','updated','note','regular'],
   Stores:   ['storeKey','chain','name','lat','lon','krogerLocationId','lastRequested','lastRefreshed'],
   Receipts: ['received','storeKey','storeName','chain','zip','photo','status','type','contributor','hash','pricesAdded','points'],
   Contributors: ['id','nickname','email','joined'],
@@ -100,6 +100,7 @@ function doGet(e) {
     var k = String(r[0]); if (!want[k]) return;
     var item = String(r[1]), prev = out[k] && out[k][item];
     var entry = { p: +r[2], a: +r[3], src: String(r[4]), t: r[5] instanceof Date ? r[5].toISOString() : String(r[5]) };
+    if (+r[7] > +r[2]) entry.r = +r[7]; // regular price when this one is a sale price
     if (!(entry.p > 0 && entry.a > 0)) return;
     if (!prev || new Date(entry.t) > new Date(prev.t)) { out[k] = out[k] || {}; out[k][item] = entry; }
   });
@@ -283,12 +284,13 @@ function refreshStore_(st, tok, storeSh, priceSh) {
         if (!(price > 0 && amt > 0)) return;
         if (amt < c[3] * 0.5 || amt > c[3] * 3) return; // compare similar sizes only
         if (String(prod.description || '').toLowerCase().indexOf(c[5]) < 0) return; // must be the right product
-        if (!best || price / amt < best.price / best.amt) best = { price: price, amt: amt, desc: prod.description + ' ' + it.size };
+        if (!best || price / amt < best.price / best.amt) best = { price: price, amt: amt, desc: prod.description + ' ' + it.size, reg: +pr.regular || price };
       });
     });
-    if (best) out.push([st.r[0], c[0], best.price, best.amt, 'kroger', now, best.desc]);
+    if (best) out.push([st.r[0], c[0], best.price, best.amt, 'kroger', now, best.desc, best.reg]);
   });
-  if (out.length) priceSh.getRange(priceSh.getLastRow() + 1, 1, out.length, 7).setValues(out);
+  ensurePriceHeader_(priceSh);
+  if (out.length) priceSh.getRange(priceSh.getLastRow() + 1, 1, out.length, 8).setValues(out);
   storeSh.getRange(st.row, 8).setValue(now);
   return out.length;
 }
@@ -312,9 +314,18 @@ function pruneOld_() {
   var cut = Date.now() - 14 * 864e5;
   var keep = data.filter(function (r) { return r[4] !== 'kroger' || new Date(r[5]).getTime() > cut; });
   if (keep.length === data.length) return;
-  sh.getRange(2, 1, Math.max(data.length, 1), 7).clearContent();
-  if (keep.length) sh.getRange(2, 1, keep.length, 7).setValues(keep);
+  writePrices_(sh, data.length, keep);
 }
+
+// Replaces all Prices rows (below the header) with `rows`, padding every row to the same width.
+function writePrices_(sh, oldCount, rows) {
+  var w = Math.max(8, sh.getLastColumn());
+  if (oldCount) sh.getRange(2, 1, oldCount, w).clearContent();
+  if (!rows.length) return;
+  rows = rows.map(function (r) { r = r.slice(0, w); while (r.length < w) r.push(''); return r; });
+  sh.getRange(2, 1, rows.length, w).setValues(rows);
+}
+function ensurePriceHeader_(sh) { if (sh.getRange(1, 8).getValue() !== 'regular') sh.getRange(1, 8).setValue('regular'); }
 
 // Re-fetches Kroger prices now, replacing today's Kroger rows (use after changing the matching rules).
 function rerunKroger() {
@@ -322,7 +333,8 @@ function rerunKroger() {
   var stores = rows_('Stores');
   stores.forEach(function (r, i) { if (r[1] === 'kroger') storeSh.getRange(i + 2, 8).setValue(''); });
   var data = rows_('Prices'), keep = data.filter(function (r) { return r[4] !== 'kroger'; });
-  if (data.length) { priceSh.getRange(2, 1, data.length, 7).clearContent(); if (keep.length) priceSh.getRange(2, 1, keep.length, 7).setValues(keep); }
+  ensurePriceHeader_(priceSh);
+  writePrices_(priceSh, data.length, keep);
   refreshKroger();
 }
 
