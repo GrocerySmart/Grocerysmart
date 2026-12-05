@@ -66,8 +66,9 @@ function findStores() {
   var q = '[out:json][timeout:25];(' +
     'nwr["shop"~"^(supermarket|wholesale|grocery)$"](around:' + r + ',' + h.lat + ',' + h.lon + ');' +
     'nwr["shop"="department_store"]["brand"~"Walmart|Target"](around:' + r + ',' + h.lat + ',' + h.lon + ');' +
+    'nwr["brand"~"^(Kroger|Publix|Aldi|ALDI|Walmart|Costco|Lidl|Sprouts Farmers Market|Whole Foods Market|Food Lion|Harris Teeter|H-E-B|Safeway|Meijer|Wegmans|Ingles)$"]["amenity"!~"."]["shop"!~"^(chemist|pharmacy|fuel|car_wash)$"](around:' + r + ',' + h.lat + ',' + h.lon + ');' +
     ');out center tags 120;';
-  var ck = 'gs-stores-' + h.lat.toFixed(2) + ',' + h.lon.toFixed(2), cached = null;
+  var ck = 'gs-stores2-' + h.lat.toFixed(2) + ',' + h.lon.toFixed(2), cached = null;
   try { cached = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
   var ask = function (url) {
     return fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
@@ -83,9 +84,14 @@ function findStores() {
       state.nearby = (j.elements || []).map(function (e) {
         var t = e.tags || {}, lat = e.lat || (e.center && e.center.lat), lon = e.lon || (e.center && e.center.lon);
         var name = t.brand || t.name; if (!name || lat == null) return null;
+        if (/pharmacy|fuel|gas station|liquor/i.test(t.name || '')) return null;
         var addr = [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ') || t['addr:city'] || '';
         return { k: e.type + '/' + e.id, name: t.name || name, chain: chainOf(name + ' ' + (t.name || '')), lat: lat, lon: lon, addr: addr, mi: miles(h.lat, h.lon, lat, lon) };
-      }).filter(function (x) { if (!x || seen[x.k]) return false; seen[x.k] = 1; return true; })
+      }).filter(function (x) {
+        if (!x) return false;
+        var near = x.chain + '@' + x.lat.toFixed(3) + ',' + x.lon.toFixed(3);
+        if (seen[x.k] || seen[near]) return false; seen[x.k] = seen[near] = 1; return true;
+      })
         .sort(function (a, b) { return a.mi - b.mi; }).slice(0, 30);
       if (!state.stores.length) {
         var picked = [], chains = {};
