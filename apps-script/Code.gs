@@ -40,13 +40,13 @@ var CATALOG = [
   ['oats','Old fashioned oats','oz',42,'old fashioned oats','oat'],
   ['pb','Peanut butter','oz',40,'creamy peanut butter','peanut'],
   ['coffee','Ground coffee','oz',30,'ground coffee medium roast','coffee'],
-  ['oj','Orange juice','gal',0.40625,'orange juice','orange'],
+  ['oj','Orange juice','gal',0.40625,'orange juice','orange juice'],
   ['beans','Black beans, canned','oz',15,'black beans 15 oz can','black bean'],
   ['tp','Toilet paper','roll',12,'toilet paper 12 rolls','toilet']
 ];
 
 // Starter items compare the plain version, so these variants are skipped unless the item asks for them.
-var SKIP_WORDS = /\b(decaf|decaffeinated|chocolate|honey nut|frosted|flavored|strawberry|vanilla|cinnamon|apple cinnamon|multi ?grain|organic|crunch|kona|french vanilla|hazelnut)\b/i;
+var SKIP_WORDS = /\b(decaf|decaffeinated|chocolate|honey nut|frosted|flavored|strawberry|vanilla|cinnamon|apple cinnamon|multi ?grain|organic|crunch|kona|french vanilla|hazelnut|drink|cocktail|mango|high pulp|calcium)\b/i;
 
 var SHEETS = {
   Prices:   ['storeKey','itemId','price','amount','source','updated','note','regular'],
