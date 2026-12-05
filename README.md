@@ -2,7 +2,7 @@
 
 Find the cheapest store for every item on your grocery list. Shoppers enter a ZIP code (or share their location), pick up to 3 nearby stores of any chain, build a list, and see the best per-unit price for each item and how much a split trip saves.
 
-Live site: https://grocerysmart.github.io/Grocerysmart/ (preview with sample prices: add `?demo=1`)
+Live site: https://grocerysmartapp.com (also https://grocerysmart.github.io/Grocerysmart/; preview with sample prices: add `?demo=1`)
 
 ## How it fits together
 

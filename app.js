@@ -704,7 +704,7 @@ function tripText() {
     g.items.forEach(function (it) { var l = state.list[it.i]; lines.push((l.got ? '[x] ' : '[ ] ') + views[it.i].name + (l.q > 1 ? ' x' + l.q : '') + ' - ' + money(it.cost)); });
   });
   if (t.loose.length) { lines.push('', 'Anywhere'); t.loose.forEach(function (i) { lines.push('[ ] ' + views[i].name); }); }
-  lines.push('', 'Prices from grocerysmart.github.io/Grocerysmart. Check the shelf price before you buy.');
+  lines.push('', 'Prices from grocerysmartapp.com. Check the shelf price before you buy.');
   return lines.join('\n');
 }
 document.addEventListener('change', function (e) {
