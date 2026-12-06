@@ -155,11 +155,29 @@ function closestAt(pool, s, ref, t) {
   pool.forEach(function (x) { var pr = priceAt(x, s), d = Math.abs(Math.log(x.n.q / ref)); if (pr > 0 && d < gap) { gap = d; b = { s: s, unit: pr / x.n.q, price: pr, x: x, src: 'kroger', t: t, regUnit: ((x.p.reg && x.p.reg[s.k]) || pr) / x.n.q }; } });
   return b;
 }
+// ---- items read from shopper receipts and flyers ----
+// The nightly photo run saves every item it can read on a receipt or flyer, not just the starter list.
+// Its id carries what the site needs: "r:<name>|<unit>|<amount on the list>",
+// e.g. "r:Rotel Original Diced Tomatoes & Green Chilies 10 oz|each|1" or "r:Roma tomatoes|lb|1".
+var RX = [];
+function rxItem(id) {
+  id = String(id || '');
+  if (byId[id]) return byId[id];
+  if (id.indexOf('r:') !== 0) return null;
+  var parts = id.slice(2).split('|'), name = clean(parts[0]), unit = clean(parts[1]) || 'each', std = +parts[2] || 1;
+  if (!name) return null;
+  var it = { id: id, name: name, unit: unit, std: std, amt: unit === 'each' ? (std === 1 ? '1 package' : std + ' packages') : std + ' ' + unit, rx: true };
+  byId[id] = it; RX.push(it);
+  return it;
+}
+function rxWhere(it) { // the picked stores that have a price for this item
+  return state.stores.filter(function (s) { return prices[s.k] && prices[s.k][it.id]; }).map(function (s) { return s.name; });
+}
 // Everything the list row and the totals need for one item.
 function view(l) {
   var it = byId[l.id];
   if (it && !l.term) {
-    return { cat: true, name: it.name, amt: it.amt, ref: it.std, per: function (u) { return unitTxt(u, it.unit); },
+    return { cat: true, rx: !!it.rx, name: it.name, amt: it.amt, ref: it.std, per: function (u) { return it.unit === 'each' ? money(u) + ' each' : unitTxt(u, it.unit); },
       of: offers(it).map(function (o) { return { s: o.s, unit: o.unit, price: o.unit * it.std, src: o.src, t: o.t, regUnit: o.regUnit || o.unit }; }) };
   }
   var amt = l.pref === 'mine' && l.mine ? 'Your brand: ' + clean(l.mine.b || l.mine.d) + (l.mine.s ? ', ' + l.mine.s : '') : l.pref === 'store' ? 'Store brand' : 'Any brand, cheapest';
@@ -186,6 +204,7 @@ function view(l) {
   return { name: l.name, amt: amt, ref: m.ref, per: function (u) { return per(u, m.g, m.ref); }, of: of, sim: sim, any: m.list.length };
 }
 try { var s = JSON.parse(localStorage.getItem('gs-v2') || 'null'); if (s && Array.isArray(s.list)) { state = Object.assign(state, s); } } catch (e) {}
+state.list.forEach(function (l) { rxItem(l.id); });
 function save() { try { localStorage.setItem('gs-v2', JSON.stringify(state)); } catch (e) {} }
 var myId = '';
 try { myId = localStorage.getItem('gs-id') || ''; if (!myId) { myId = (crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now() + Math.random().toString(36).slice(2)).replace(/[^a-z0-9-]/gi, ''); localStorage.setItem('gs-id', myId); } } catch (e) { myId = 'id' + Date.now(); }
@@ -358,7 +377,7 @@ function loadPrices() {
   var payload = state.stores.map(function (s) { return { k: s.k, c: s.chain, n: s.name, lat: s.lat, lon: s.lon }; });
   fetch(CFG.api + '?action=prices&stores=' + encodeURIComponent(JSON.stringify(payload)))
     .then(function (r) { return r.json(); })
-    .then(function (j) { if (j && j.prices) Object.keys(j.prices).forEach(function (k) { prices[k] = j.prices[k]; }); loadingStores = {}; render(); })
+    .then(function (j) { if (j && j.prices) Object.keys(j.prices).forEach(function (k) { prices[k] = j.prices[k]; Object.keys(prices[k]).forEach(rxItem); }); loadingStores = {}; render(); })
     .catch(function () { loadingStores = {}; render(); });
 }
 function offers(item) {
@@ -394,7 +413,7 @@ function render() {
       .concat(missing.map(function (s) { return '<span>' + esc(s.name) + ' no price yet</span>'; })).join('');
     var sim = v.sim ? '<div class="sim"><b>Similar for less:</b> ' + esc(pname(v.sim.x.p)) + ' at ' + esc(v.sim.s.name) + ', ' + money(v.sim.price) + ' (' + v.per(v.sim.unit) + ')' + (v.sim.save > 0.005 ? '. You\u2019d save about ' + money(v.sim.save) + '.' : '.') + ' <button type="button" class="swap" data-swap="' + i + '">Switch to this</button></div>' : '';
     return '<li class="row"><div><h3>' + esc(v.name) + '</h3><span class="amt">' + esc(v.amt) + (l.q > 1 ? ' × ' + l.q : '') + '</span>' +
-      '<div class="qty"><button type="button" data-q="' + i + '" data-d="-1" aria-label="Fewer">−</button><span>' + l.q + '</span><button type="button" data-q="' + i + '" data-d="1" aria-label="More">+</button><button type="button" class="rm brandb" data-pick="' + i + '">' + (v.cat || l.pref === 'any' ? 'Choose brand' : 'Change') + '</button><button type="button" class="rm" data-rm="' + i + '">Remove</button></div></div>' +
+      '<div class="qty"><button type="button" data-q="' + i + '" data-d="-1" aria-label="Fewer">−</button><span>' + l.q + '</span><button type="button" data-q="' + i + '" data-d="1" aria-label="More">+</button>' + (v.rx ? '' : '<button type="button" class="rm brandb" data-pick="' + i + '">' + (v.cat || l.pref === 'any' ? 'Choose brand' : 'Change') + '</button>') + '<button type="button" class="rm" data-rm="' + i + '">Remove</button></div></div>' +
       tag + (oth ? '<div class="others">' + oth + '</div>' : '') + sim + '</li>';
   }).join('') || '<li class="sub">Your list is empty. Add an item above.</li>';
 
@@ -704,10 +723,16 @@ function localSuggestions(q) {
   var nq = squash(q); if (!nq) return [];
   var starts = [], inside = [];
   var add = function (o, label) { var n = squash(label); if (n.indexOf(nq) === 0) starts.push(o); else if (nq.length >= 3 && n.indexOf(nq) > -1) inside.push(o); };
+  var words = mustWords(q), have = {}; state.list.forEach(function (l) { have[l.id] = 1; });
+  var rx = RX.filter(function (c) {
+    if (have[c.id]) return false;
+    var n = c.name.toLowerCase(), sq = squash(c.name);
+    return (words.length && words.every(function (w) { return n.indexOf(w) > -1; })) || (nq.length >= 3 && sq.indexOf(nq) > -1);
+  }).slice(0, 4).map(function (c) { var w = rxWhere(c); return { kind: 'rx', label: c.name, sub: 'From shopper receipts' + (w.length ? ' · ' + w.join(', ') : ''), c: c }; });
   CAT.forEach(function (c) { add({ kind: 'item', label: c.name, sub: 'Common item', c: c }, c.name); });
   Object.keys(VARIANTS).forEach(function (k) { if (!CAT.some(function (c) { return squash(c.name) === squash(k); })) add({ kind: 'text', label: cap(k), sub: 'Pick the kind and brand' }, k); });
   BRANDS.forEach(function (b) { add({ kind: 'brand', label: b, sub: 'Brand · see its products' }, b); });
-  return starts.concat(inside).slice(0, 6);
+  return rx.concat(starts.concat(inside).slice(0, 6 - Math.min(rx.length, 3)));
 }
 function renderSugg() {
   var q = $('item').value.trim(), box = $('sugg');
@@ -740,6 +765,7 @@ function hideSugg() { $('sugg').hidden = true; sugPick = -1; }
 function useSuggestion(o) {
   hideSugg(); $('item').value = ''; sugLive = [];
   if (o === 'typed') return;
+  if (o.kind === 'rx') { state.list.push({ id: o.c.id, q: 1 }); render(); return; }
   if (o.kind === 'item') return pickerForText(o.c.name);
   if (o.kind === 'text') return pickerForText(o.label);
   if (o.kind === 'brand') return openPicker({ idx: -1, name: o.label, title: o.label, vars: null, v: -1, pref: 'mine', term: o.label.toLowerCase().replace(/[’']/g, ''), must: [], typed: o.label });

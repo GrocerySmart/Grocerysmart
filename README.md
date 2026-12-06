@@ -12,6 +12,7 @@ Live site: https://grocerysmartapp.com (also https://grocerysmart.github.io/Groc
 | Store finder | OpenStreetMap (Overpass API) + Zippopotam.us | Finds grocery stores of every chain near a ZIP code or location. |
 | Price service | `apps-script/Code.gs`, a standalone Apps Script project (grocerysmart.help@gmail.com) that uses the "GrocerySmart Prices" Google Sheet | Serves prices, saves receipt photos to Drive, refreshes Kroger-family prices every morning. |
 | Item list | `catalog.js` (and the Catalog tab in the sheet) | The items GrocerySmart compares. Keep ids the same in both. |
+| Receipt items | Prices tab rows whose itemId starts with `r:` | Every item read from a receipt or flyer (not just the starter list). The id is `r:<name>|<unit>|<amount>`, e.g. `r:Rotel Original Diced Tomatoes & Green Chilies 10 oz|each|1`; the site shows these by name with no code change. |
 | Settings | `config.js` | `api` = the price service's web app address. |
 
 ## Where prices come from
